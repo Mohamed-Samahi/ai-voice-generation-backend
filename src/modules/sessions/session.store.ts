@@ -1,0 +1,369 @@
+import {
+    randomBytes,
+    randomUUID,
+} from 'node:crypto';
+
+import { env } from '../../config/env.ts';
+import { AppError } from '../../shared/errors/app-error.ts';
+import { logger } from '../../shared/logger/logger.ts';
+
+import type { Session } from './session.types.ts';
+
+const SESSION_TTL_MS =
+    env.SESSION_TTL_MINUTES * 60_000;
+
+const CLEANUP_INTERVAL_MS =
+    env.SESSION_CLEANUP_INTERVAL_SECONDS * 1_000;
+
+const MAX_AUDIO_BYTES =
+    env.MAX_SESSION_AUDIO_MB * 1024 * 1024;
+
+const FINAL_AUDIO_KEY = 'final';
+
+interface SessionEntry {
+    session: Session;
+
+    audioBuffers: Map<string, Buffer>;
+    audioBytes: number;
+
+    execution: AbortController | null;
+}
+
+/**
+ * In-memory session store.
+ *
+ * Session tokens are used as private lookup keys.
+ * Public session IDs are reserved for tracking and logging.
+ *
+ * Nothing stored here is persisted across server restarts.
+ */
+const sessions = new Map<string, SessionEntry>();
+
+let cleanupTimer: NodeJS.Timeout | undefined;
+
+const touchSession = (session: Session): void => {
+    const now = new Date();
+
+    session.lastActivityAt = now;
+
+    session.expiresAt = new Date(
+        now.getTime() + SESSION_TTL_MS,
+    );
+};
+
+const releaseSession = (
+    token: string,
+    entry: SessionEntry,
+): void => {
+    sessions.delete(token);
+
+    entry.execution?.abort();
+
+    entry.audioBuffers.clear();
+    entry.audioBytes = 0;
+
+    logger.info('Session released', {
+        sessionId: entry.session.id,
+    });
+};
+
+const cleanupExpiredSessions = (): void => {
+    const now = Date.now();
+
+    let expiredCount = 0;
+
+    for (const [token, entry] of sessions) {
+        // Active executions manage their own operation deadlines.
+        if (entry.execution) {
+            continue;
+        }
+
+        if (entry.session.expiresAt.getTime() <= now) {
+            releaseSession(token, entry);
+
+            expiredCount++;
+        }
+    }
+
+    if (expiredCount > 0) {
+        logger.info('Expired sessions cleaned up', {
+            expiredCount,
+            activeSessions: sessions.size,
+        });
+    }
+};
+
+const getEntry = (token: string): SessionEntry => {
+    const entry = sessions.get(token);
+
+    if (!entry) {
+        throw new AppError(
+            404,
+            'Session not found or expired',
+        );
+    }
+
+    const expired =
+        entry.session.expiresAt.getTime() <= Date.now();
+
+    if (expired && !entry.execution) {
+        releaseSession(token, entry);
+
+        throw new AppError(
+            404,
+            'Session not found or expired',
+        );
+    }
+
+    touchSession(entry.session);
+
+    return entry;
+};
+
+export const createSession = (
+    originalText: string,
+): {
+    session: Session;
+    token: string;
+} => {
+    cleanupExpiredSessions();
+
+    if (sessions.size >= env.MAX_ACTIVE_SESSIONS) {
+        throw new AppError(
+            429,
+            'Maximum active session limit reached',
+        );
+    }
+
+    const token = randomBytes(32).toString('hex');
+
+    const now = new Date();
+
+    const session: Session = {
+        id: randomUUID(),
+
+        originalText,
+        generatedScript: null,
+
+        sentences: [],
+
+        dictionaryVersionId: null,
+
+        status: 'idle',
+        currentStep: null,
+
+        failure: null,
+
+        createdAt: now,
+        lastActivityAt: now,
+
+        expiresAt: new Date(
+            now.getTime() + SESSION_TTL_MS,
+        ),
+    };
+
+    sessions.set(token, {
+        session,
+
+        audioBuffers: new Map(),
+        audioBytes: 0,
+
+        execution: null,
+    });
+
+    logger.info('Session created', {
+        sessionId: session.id,
+        activeSessions: sessions.size,
+    });
+
+    return { session, token };
+};
+
+export const getSession = (
+    token: string,
+): Session => {
+    return getEntry(token).session;
+};
+
+export const deleteSession = (
+    token: string,
+): void => {
+    const entry = getEntry(token);
+
+    releaseSession(token, entry);
+};
+
+/**
+ * Centralized audio storage.
+ *
+ * Memory accounting considers the previous buffer size when
+ * replacing an existing clip during selective regeneration.
+ */
+const saveAudio = (
+    token: string,
+    key: string,
+    buffer: Buffer,
+): void => {
+    const entry = getEntry(token);
+
+    const previousSize =
+        entry.audioBuffers.get(key)?.length ?? 0;
+
+    const nextSize =
+        entry.audioBytes - previousSize + buffer.length;
+
+    if (nextSize > MAX_AUDIO_BYTES) {
+        throw new AppError(
+            413,
+            'Session audio storage limit exceeded',
+        );
+    }
+
+    entry.audioBuffers.set(key, Buffer.from(buffer));
+
+    entry.audioBytes = nextSize;
+};
+
+export const saveSentenceAudio = (
+    token: string,
+    sentenceId: string,
+    buffer: Buffer,
+): void => {
+    saveAudio(
+        token,
+        `sentence:${sentenceId}`,
+        buffer,
+    );
+};
+
+export const getSentenceAudio = (
+    token: string,
+    sentenceId: string,
+): Buffer => {
+    const entry = getEntry(token);
+
+    const buffer = entry.audioBuffers.get(
+        `sentence:${sentenceId}`,
+    );
+
+    if (!buffer) {
+        throw new AppError(
+            404,
+            'Sentence audio is not available',
+        );
+    }
+
+    return buffer;
+};
+
+export const saveFinalAudio = (
+    token: string,
+    buffer: Buffer,
+): void => {
+    saveAudio(token, FINAL_AUDIO_KEY, buffer);
+};
+
+export const getFinalAudio = (
+    token: string,
+): Buffer => {
+    const entry = getEntry(token);
+
+    const buffer = entry.audioBuffers.get(
+        FINAL_AUDIO_KEY,
+    );
+
+    if (!buffer) {
+        throw new AppError(
+            404,
+            'Final audio is not available',
+        );
+    }
+
+    return buffer;
+};
+
+export const hasFinalAudio = (
+    token: string,
+): boolean => {
+    return getEntry(token)
+        .audioBuffers
+        .has(FINAL_AUDIO_KEY);
+};
+
+/**
+ * Ensures that only one workflow execution can modify
+ * a session at any given time.
+ *
+ * The lock is acquired synchronously before awaiting
+ * the supplied asynchronous operation.
+ */
+export const runExclusive = async <T>(
+    token: string,
+    operation: (
+        session: Session,
+        signal: AbortSignal,
+    ) => Promise<T>,
+): Promise<T> => {
+    const entry = getEntry(token);
+
+    if (entry.execution) {
+        throw new AppError(
+            409,
+            'A workflow is already running for this session',
+        );
+    }
+
+    const controller = new AbortController();
+
+    entry.execution = controller;
+
+    try {
+        return await operation(
+            entry.session,
+            controller.signal,
+        );
+    } finally {
+        entry.execution = null;
+
+        if (sessions.get(token) === entry) {
+            touchSession(entry.session);
+        }
+    }
+};
+
+export const startSessionCleanup = (): void => {
+    if (cleanupTimer) {
+        return;
+    }
+
+    cleanupTimer = setInterval(
+        cleanupExpiredSessions,
+        CLEANUP_INTERVAL_MS,
+    );
+
+    cleanupTimer.unref();
+
+    logger.info('Session cleanup scheduler started', {
+        ttlMinutes: env.SESSION_TTL_MINUTES,
+        cleanupIntervalSeconds:
+            env.SESSION_CLEANUP_INTERVAL_SECONDS,
+    });
+};
+
+export const shutdownSessionStore = (): void => {
+    if (cleanupTimer) {
+        clearInterval(cleanupTimer);
+
+        cleanupTimer = undefined;
+    }
+
+    const sessionCount = sessions.size;
+
+    for (const [token, entry] of sessions) {
+        releaseSession(token, entry);
+    }
+
+    logger.info('Session store shutdown completed', {
+        releasedSessions: sessionCount,
+    });
+};

@@ -1,0 +1,65 @@
+import type {
+    Request,
+    RequestHandler,
+} from 'express';
+
+import {
+    validateRequest,
+} from '../../shared/middleware/validate-request.middleware.ts';
+
+import {
+    AppError,
+} from '../../shared/errors/app-error.ts';
+
+import {
+    createSessionSchema,
+} from './session.schema.ts';
+
+import * as sessionService from './session.service.ts';
+
+export const getSessionToken = (
+    req: Request,
+): string => {
+    const token = req.get('X-Session-Token');
+
+    if (!token || !/^[a-f0-9]{64}$/.test(token)) {
+        throw new AppError(
+            401,
+            'A valid session token is required',
+        );
+    }
+
+    return token;
+};
+
+export const createSession = validateRequest(
+    createSessionSchema,
+
+    ({ body }, _req, res) => {
+        const session = sessionService.createSession(body);
+
+        res.status(201).json(session);
+    },
+);
+
+export const getSession: RequestHandler = (
+    req,
+    res,
+) => {
+    const token = getSessionToken(req);
+
+    const session = sessionService.getSession(token);
+
+    res.status(200).json(session);
+};
+
+export const deleteSession: RequestHandler = (
+    req,
+    res,
+) => {
+    const token = getSessionToken(req);
+
+    sessionService.deleteSession(token);
+
+    res.status(204).end();
+};

@@ -17,6 +17,11 @@ import {
 
 import { MongoServerError } from 'mongodb';
 
+import {
+    startSessionCleanup,
+    shutdownSessionStore,
+} from './modules/sessions/session.store.ts';
+
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const server = createServer(app);
@@ -88,7 +93,11 @@ const shutdown = async (
     try {
         await startupPromise?.catch(() => undefined);
 
-        await closeServer();
+        const serverClosed = closeServer();
+
+        shutdownSessionStore();
+
+        await serverClosed;
 
         logger.info('HTTP server closed');
     } catch (error) {
@@ -136,6 +145,8 @@ const startServer = async (): Promise<void> => {
     logger.info('Application settings initialized');
 
     if (shuttingDown) return;
+
+    startSessionCleanup();
 
     const listening = once(server, 'listening');
 
