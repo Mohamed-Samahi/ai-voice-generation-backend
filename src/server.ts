@@ -6,6 +6,17 @@ import app from './app.ts';
 import { env } from './config/env.ts';
 import { logger } from './shared/logger/logger.ts';
 
+import {
+    connectDatabase,
+    disconnectDatabase,
+} from './database/mongodb.ts';
+
+import {
+    initializeSettings,
+} from './modules/settings/settings.repository.ts';
+
+import { MongoServerError } from 'mongodb';
+
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const server = createServer(app);
@@ -17,6 +28,11 @@ const getErrorDetails = (error: unknown) => ({
     errorName: error instanceof Error
         ? error.name
         : 'UnknownError',
+
+    ...(error instanceof MongoServerError && {
+        errorCode: error.code,
+        errorCodeName: error.codeName,
+    }),
 });
 
 const closeServer = (): Promise<void> => {
@@ -84,6 +100,18 @@ const shutdown = async (
     }
 
     try {
+        await disconnectDatabase();
+
+        logger.info('MongoDB connection closed');
+    } catch (error) {
+        process.exitCode = 1;
+
+        logger.error('MongoDB disconnection failed', {
+            ...getErrorDetails(error),
+        });
+    }
+
+    try {
         logger.info('Application shutdown completed', {
             exitCode: process.exitCode,
         });
@@ -99,9 +127,19 @@ const shutdown = async (
 };
 
 const startServer = async (): Promise<void> => {
+    await connectDatabase();
+
+    logger.info('MongoDB connection established');
+
+    await initializeSettings();
+
+    logger.info('Application settings initialized');
+
+    if (shuttingDown) return;
+
     const listening = once(server, 'listening');
 
-    server.listen(env.PORT);
+    server.listen(env.PORT, '127.0.0.1');
 
     await listening;
 
