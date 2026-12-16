@@ -1,6 +1,7 @@
 export type SessionStatus =
     | 'idle'
     | 'processing'
+    | 'prepared'
     | 'reviewing'
     | 'failed'
     | 'approved';
@@ -23,6 +24,8 @@ export interface ScriptWord {
     id: string;
     text: string;
     index: number;
+    start: number;
+    end: number;
 }
 
 export interface PronunciationAttempt {

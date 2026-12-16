@@ -17,6 +17,8 @@ import {
 
 import * as sessionService from './session.service.ts';
 
+import * as scriptService from '../scripts/script.service.ts';
+
 export const getSessionToken = (
     req: Request,
 ): string => {
@@ -62,4 +64,15 @@ export const deleteSession: RequestHandler = (
     sessionService.deleteSession(token);
 
     res.status(204).end();
+};
+
+export const prepareScript: RequestHandler = async (
+    req,
+    res,
+) => {
+    const token = getSessionToken(req);
+
+    const result = await scriptService.prepareScript(token);
+
+    res.status(200).json(result);
 };

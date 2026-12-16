@@ -7,7 +7,9 @@ type AppErrorStatus =
     | 413
     | 415
     | 422
-    | 429;
+    | 429
+    | 502
+    | 504;
 
 export interface ValidationError {
     field: string;

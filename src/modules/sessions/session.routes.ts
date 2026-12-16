@@ -25,4 +25,9 @@ router.delete(
     sessionController.deleteSession,
 );
 
+router.post(
+    '/current/script',
+    sessionController.prepareScript,
+);
+
 export default router;

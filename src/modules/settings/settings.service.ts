@@ -124,3 +124,27 @@ export const getProviderApiKey = async (
 
     return decrypt(apiKey.encrypted, field);
 };
+
+export const getScriptConfig = async () => {
+    const { scriptTaggingPrompt, llmApiKey } =
+        await settingsRepository.findSettings();
+
+    if (!scriptTaggingPrompt.trim()) {
+        throw new AppError(
+            409,
+            'Configure the script tagging prompt first.',
+        );
+    }
+
+    if (!llmApiKey) {
+        throw new AppError(
+            409,
+            'Configure the OpenAI API key first.',
+        );
+    }
+
+    return {
+        scriptTaggingPrompt,
+        apiKey: decrypt(llmApiKey.encrypted, 'llmApiKey'),
+    };
+};
