@@ -17,10 +17,9 @@ const SETTINGS_ID = 'default' as const;
 
 type SettingsUpdate = Omit<
     UpdateSettingsInput,
-    'elevenLabsApiKey' | 'llmApiKey'
+    'elevenLabsApiKey'
 > & {
     elevenLabsApiKey?: StoredApiKey | null;
-    llmApiKey?: StoredApiKey | null;
 };
 
 export const initializeSettings = async (): Promise<void> => {
@@ -40,7 +39,6 @@ export const initializeSettings = async (): Promise<void> => {
         },
 
         elevenLabsApiKey: null,
-        llmApiKey: null,
 
         createdAt: now,
         updatedAt: now,
@@ -56,9 +54,14 @@ export const initializeSettings = async (): Promise<void> => {
 };
 
 export const findSettings = async (): Promise<Settings> => {
-    const settings = await collection.findOne({
-        _id: SETTINGS_ID,
-    });
+    const settings = await collection.findOne(
+        { _id: SETTINGS_ID },
+        {
+            projection: {
+                llmApiKey: 0,
+            },
+        },
+    );
 
     if (!settings) {
         throw new Error('Application settings are missing');
@@ -93,7 +96,13 @@ export const updateSettings = async (
     const settings = await collection.findOneAndUpdate(
         { _id: SETTINGS_ID },
         update,
-        { returnDocument: 'after' },
+        {
+            returnDocument: 'after',
+
+            projection: {
+                llmApiKey: 0,
+            },
+        },
     );
 
     if (!settings) {

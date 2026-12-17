@@ -22,15 +22,12 @@ export interface Settings {
     voiceSettings: VoiceSettings;
 
     elevenLabsApiKey: StoredApiKey | null;
-    llmApiKey: StoredApiKey | null;
 
     createdAt: Date;
     updatedAt: Date;
 }
 
-export type ApiKeyField =
-    | 'elevenLabsApiKey'
-    | 'llmApiKey';
+export type ApiKeyField = 'elevenLabsApiKey';
 
 export interface SettingsResponse {
     scriptTaggingPrompt: string;
@@ -40,7 +37,6 @@ export interface SettingsResponse {
     voiceSettings: VoiceSettings;
 
     elevenLabsApiKey: string | null;
-    llmApiKey: string | null;
 
     createdAt: Date;
     updatedAt: Date;

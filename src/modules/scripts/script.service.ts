@@ -24,10 +24,14 @@ export function prepareScript(token: string) {
 
         try {
             const indexed = indexScript(session.originalText);
-            const { scriptTaggingPrompt, apiKey } = await getScriptConfig();
+            const { scriptTaggingPrompt } = await getScriptConfig();
             signal.throwIfAborted();
 
-            const plan = await planTags(indexed, scriptTaggingPrompt, apiKey, signal);
+            const plan = await planTags(
+                indexed,
+                scriptTaggingPrompt,
+                signal,
+            );
             signal.throwIfAborted();
 
             const script = renderScript(session.originalText, indexed, plan);

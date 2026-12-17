@@ -44,7 +44,6 @@ export const updateSettingsSchema = z.object({
 
         elevenLabsApiKey: apiKeySchema.optional(),
 
-        llmApiKey: apiKeySchema.optional(),
     }).refine(
         (body) => Object.keys(body).length > 0,
         'At least one setting is required',

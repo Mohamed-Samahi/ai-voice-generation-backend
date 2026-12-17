@@ -58,7 +58,6 @@ const toSettingsResponse = (
     voiceSettings: settings.voiceSettings,
 
     elevenLabsApiKey: maskApiKey(settings.elevenLabsApiKey),
-    llmApiKey: maskApiKey(settings.llmApiKey),
 
     createdAt: settings.createdAt,
     updatedAt: settings.updatedAt,
@@ -75,27 +74,20 @@ export const updateSettings = async (
 ): Promise<SettingsResponse> => {
     const {
         elevenLabsApiKey,
-        llmApiKey,
         ...settings
     } = input;
 
-    const updatedSettings = await settingsRepository.updateSettings({
-        ...settings,
+    const updatedSettings =
+        await settingsRepository.updateSettings({
+            ...settings,
 
-        ...(elevenLabsApiKey !== undefined && {
-            elevenLabsApiKey: prepareApiKey(
-                elevenLabsApiKey,
-                'elevenLabsApiKey',
-            ),
-        }),
-
-        ...(llmApiKey !== undefined && {
-            llmApiKey: prepareApiKey(
-                llmApiKey,
-                'llmApiKey',
-            ),
-        }),
-    });
+            ...(elevenLabsApiKey !== undefined && {
+                elevenLabsApiKey: prepareApiKey(
+                    elevenLabsApiKey,
+                    'elevenLabsApiKey',
+                ),
+            }),
+        });
 
     return toSettingsResponse(updatedSettings);
 };
@@ -126,7 +118,7 @@ export const getProviderApiKey = async (
 };
 
 export const getScriptConfig = async () => {
-    const { scriptTaggingPrompt, llmApiKey } =
+    const { scriptTaggingPrompt } =
         await settingsRepository.findSettings();
 
     if (!scriptTaggingPrompt.trim()) {
@@ -136,15 +128,5 @@ export const getScriptConfig = async () => {
         );
     }
 
-    if (!llmApiKey) {
-        throw new AppError(
-            409,
-            'Configure the OpenAI API key first.',
-        );
-    }
-
-    return {
-        scriptTaggingPrompt,
-        apiKey: decrypt(llmApiKey.encrypted, 'llmApiKey'),
-    };
+    return { scriptTaggingPrompt };
 };
