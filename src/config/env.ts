@@ -3,6 +3,9 @@ import { z } from 'zod';
 const envSchema = z.object({
     NODE_ENV: z.enum(['development', 'production', 'test']),
 
+    LLM_PROVIDER: z.enum(['gemini', 'openai'])
+        .default('gemini'),
+
     PORT: z.coerce.number().int().min(1).max(65535),
 
     LOG_LEVEL: z.enum([
@@ -67,3 +70,23 @@ if (!result.success) {
 }
 
 export const env = Object.freeze(result.data);
+
+const provider = env.LLM_PROVIDER;
+
+const keyName = provider === 'gemini'
+    ? 'GEMINI_API_KEY'
+    : 'OPENAI_API_KEY';
+
+const apiKey = process.env[keyName]?.trim();
+
+if (!apiKey || /\s/.test(apiKey)) {
+    throw new Error(`Missing or invalid ${keyName}`);
+}
+
+export const llm = Object.freeze({
+    provider,
+    apiKey,
+    model: provider === 'gemini'
+        ? 'gemini-3.5-flash-lite'
+        : 'gpt-5.4-mini',
+});
