@@ -30,4 +30,14 @@ router.post(
     sessionController.prepareScript,
 );
 
+router.get(
+    '/current/events',
+    sessionController.events,
+);
+
+router.post(
+    '/current/retry',
+    sessionController.retry,
+);
+
 export default router;

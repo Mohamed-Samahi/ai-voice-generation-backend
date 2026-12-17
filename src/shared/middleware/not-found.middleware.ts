@@ -7,5 +7,5 @@ export const notFound: RequestHandler = (
     _res,
     next,
 ) => {
-    next(new AppError(404, 'Route not found'));
+    next(new AppError('ROUTE_MISSING'));
 };

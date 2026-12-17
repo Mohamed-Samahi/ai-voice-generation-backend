@@ -1,121 +1,73 @@
 import { ZodError } from 'zod';
 
 import { AppError } from './app-error.ts';
-import type { ValidationError } from './app-error.ts';
 
-const normalizeZodError = (error: ZodError): AppError => {
-    const errors: ValidationError[] = error.issues.map((issue) => ({
-        field: issue.path.join('.'),
-        message: getValidationMessage(issue.code),
-    }));
+import type {
+    ErrorCode,
+} from './app-error.ts';
 
-    return new AppError(422, 'Validation failed', {
-        cause: error,
-        errors,
-    });
+const validation: Record<string, string> = {
+    invalid_type: 'نوع القيمة غير صحيح.',
+    invalid_format: 'صيغة القيمة غير صحيحة.',
+    too_small: 'القيمة أقل من الحد الأدنى.',
+    too_big: 'القيمة أكبر من الحد الأقصى.',
+    invalid_value: 'القيمة غير مقبولة.',
+    unrecognized_keys: 'يتضمن الطلب حقولًا غير متوقعة.',
 };
 
-const getValidationMessage = (
-    code: ZodError['issues'][number]['code'],
-): string => {
-    switch (code) {
-        case 'invalid_type':
-            return 'Invalid data type';
+const bodyErrors = new Map<string, ErrorCode>([
+    ['entity.parse.failed', 'BAD_JSON'],
 
-        case 'invalid_format':
-            return 'Invalid format';
+    ['entity.too.large', 'BODY_LIMIT'],
 
-        case 'too_small':
-            return 'Value is below the allowed minimum';
+    ['request.size.invalid', 'BAD_BODY'],
 
-        case 'too_big':
-            return 'Value exceeds the allowed maximum';
+    ['request.aborted', 'BAD_BODY'],
 
-        case 'invalid_value':
-            return 'Invalid value';
+    ['charset.unsupported', 'ENCODING'],
 
-        case 'unrecognized_keys':
-            return 'Unexpected fields';
-
-        default:
-            return 'Invalid input';
-    }
-};
-
-const normalizeBodyParserError = (
-    error: Error,
-): AppError | undefined => {
-    if (!('type' in error)) {
-        return undefined;
-    }
-
-    switch (error.type) {
-        case 'entity.parse.failed':
-            return new AppError(
-                400,
-                'Invalid JSON body',
-                { cause: error },
-            );
-
-        case 'entity.too.large':
-            return new AppError(
-                413,
-                'Request body too large',
-                { cause: error },
-            );
-
-        case 'request.size.invalid':
-        case 'request.aborted':
-            return new AppError(
-                400,
-                'Invalid request body',
-                { cause: error },
-            );
-
-        case 'charset.unsupported':
-        case 'encoding.unsupported':
-            return new AppError(
-                415,
-                'Unsupported body encoding',
-                { cause: error },
-            );
-
-        default:
-            return undefined;
-    }
-};
+    ['encoding.unsupported', 'ENCODING'],
+]);
 
 /**
- * Adapter Pattern — Error Normalization
+ * Adapter Pattern
  *
- * Third-party libraries such as Zod and Express body-parser
- * expose different error structures and conventions.
- *
- * This function acts as an adapter by translating recognized external
- * errors into a consistent application-level error representation
- * (AppError).
- *
- * This keeps the HTTP error middleware independent of third-party
- * error formats and allows new error sources to be supported without
- * modifying the HTTP response handling logic.
- *
- * Unrecognized errors return undefined and are treated as unexpected
- * internal failures by the centralized error middleware.
+ * Converts third-party exceptions into standardized,
+ * localized application errors.
  */
-export const normalizeError = (
+export function normalizeError(
     error: unknown,
-): AppError | undefined => {
+): AppError {
     if (error instanceof AppError) {
         return error;
     }
 
     if (error instanceof ZodError) {
-        return normalizeZodError(error);
+        return new AppError('VALIDATION', {
+            errors: error.issues.map(issue => ({
+                field: issue.path.join('.'),
+
+                message:
+                    issue.code === 'custom' &&
+                        issue.path.join('.') === 'body.text'
+                        ? 'أدخل نصًا غير فارغ يحتوي على حروف عربية.'
+                        : validation[issue.code] ??
+                        'قيمة غير صالحة.',
+            })),
+        });
     }
 
-    if (error instanceof Error) {
-        return normalizeBodyParserError(error);
+    if (
+        error instanceof Error &&
+        'type' in error &&
+        typeof error.type === 'string'
+    ) {
+        const code = bodyErrors.get(error.type);
+
+        if (code) {
+            return new AppError(code);
+        }
     }
 
-    return undefined;
-};
+    return new AppError('INTERNAL');
+}

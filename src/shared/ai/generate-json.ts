@@ -40,40 +40,160 @@ const geminiResult = z.object({
  * Normalize provider errors into application-level errors.
  * Never expose raw provider responses or credentials.
  */
-function providerError(status?: number) {
-    switch (status) {
-        case 401:
-        case 403:
-            return new AppError(
-                409,
-                'Check the provider key and project access.',
-            );
+/**
+ * Read provider-specified retry delays.
+ * Supports seconds and HTTP date formats.
+ */
+function retryAfter(headers?: Headers): number {
+    const value = headers?.get('retry-after');
 
-        case 404:
-            return new AppError(
-                409,
-                'The selected model is unavailable.',
-            );
+    if (!value) return 0;
 
-        case 429:
-            return new AppError(
-                429,
-                'Provider rate limit or quota reached.',
-            );
+    const ms = /^\d+$/.test(value)
+        ? Number(value) * 1000
+        : Date.parse(value) - Date.now();
 
-        case 408:
-        case 504:
-            return new AppError(
-                504,
-                'AI request timed out. Check usage before retrying.',
-            );
+    return Number.isFinite(ms) && ms > 0
+        ? ms
+        : 0;
+}
 
-        default:
-            return new AppError(
-                502,
-                'AI provider request failed.',
-            );
+/**
+ * Only explicit transient rejection signals
+ * are eligible for automatic retries.
+ */
+function providerError(
+    status?: number,
+    reason = '',
+    wait = 0,
+): AppError {
+    const options = {
+        retryAfterMs: wait,
+    };
+
+    if (
+        /insufficient_quota|billing|perday|per_day|permonth|quota_exceeded|credit/i.test(
+            reason,
+        )
+    ) {
+        return new AppError('QUOTA', options);
     }
+
+    if (
+        status === 401 ||
+        status === 403 ||
+        /api_key_invalid/i.test(reason)
+    ) {
+        return new AppError('PROVIDER_AUTH');
+    }
+
+    if (status === 404) {
+        return new AppError('MODEL_MISSING');
+    }
+
+    if (status === 408 || status === 504) {
+        return new AppError('TIMEOUT');
+    }
+
+    if (status === 429) {
+        const temporary =
+            /rate_limit_exceeded|rate_limit_exhausted|perminute|persecond/i.test(
+                reason,
+            );
+
+        return new AppError(
+            temporary
+                ? 'RATE_LIMIT'
+                : 'LIMIT_UNKNOWN',
+            options,
+        );
+    }
+
+    if (
+        status === 503 &&
+        /unavailable|overloaded/i.test(reason)
+    ) {
+        return new AppError(
+            'UNAVAILABLE',
+            options,
+        );
+    }
+
+    if (!status || status >= 500) {
+        return new AppError('OUTCOME_UNKNOWN');
+    }
+
+    return new AppError('PROVIDER_REQUEST');
+}
+
+const googleError = z.object({
+    error: z.object({
+        status: z.string().optional(),
+
+        details: z.array(
+            z.object({
+                reason: z.string().optional(),
+
+                retryDelay: z.string().optional(),
+
+                violations: z.array(
+                    z.object({
+                        quotaId: z.string().optional(),
+
+                        quotaValue: z.union([
+                            z.string(),
+                            z.number(),
+                        ]).optional(),
+                    }),
+                ).optional(),
+            }),
+        ).optional(),
+    }),
+});
+
+async function geminiError(
+    response: Response,
+): Promise<AppError> {
+    const parsed = googleError.safeParse(
+        await response.json().catch(() => null),
+    );
+
+    const body = parsed.data?.error;
+
+    const reasons = [body?.status];
+
+    let wait = retryAfter(response.headers);
+
+    for (const detail of body?.details ?? []) {
+        reasons.push(detail.reason);
+
+        if (
+            detail.retryDelay &&
+            /^\d+(\.\d+)?s$/.test(detail.retryDelay)
+        ) {
+            const ms = Math.ceil(
+                parseFloat(detail.retryDelay) * 1000,
+            );
+
+            if (Number.isFinite(ms)) {
+                wait = Math.max(wait, ms);
+            }
+        }
+
+        for (const violation of detail.violations ?? []) {
+            if (String(violation.quotaValue) === '0') {
+                return new AppError('QUOTA');
+            }
+
+            reasons.push(violation.quotaId);
+        }
+    }
+
+    return providerError(
+        response.status,
+        reasons.join(' '),
+        wait,
+    );
 }
 
 /**
@@ -117,9 +237,7 @@ async function askGemini<T extends z.ZodObject>(
     });
 
     if (!response.ok) {
-        await response.body?.cancel();
-
-        throw providerError(response.status);
+        throw await geminiError(response);
     }
 
     const result = geminiResult.parse(
@@ -160,10 +278,7 @@ async function askOpenAI<T extends z.ZodObject>(
         response.status !== 'completed' ||
         !response.output_text
     ) {
-        throw new AppError(
-            502,
-            'OpenAI returned no complete result.',
-        );
+        throw new AppError('INVALID_OUTPUT');
     }
 
     return response.output_text;
@@ -202,34 +317,46 @@ export async function generateJson<T extends z.ZodObject>(
         return request.schema.parse(JSON.parse(text));
     } catch (error) {
         if (request.signal.aborted) {
-            throw new AppError(409, 'Session closed.');
+            throw new AppError('SESSION_CLOSED');
         }
 
         if (
             timeout.aborted ||
             error instanceof OpenAI.APIConnectionTimeoutError
         ) {
-            throw providerError(504);
+            throw new AppError('TIMEOUT');
         }
 
         if (error instanceof AppError) {
             throw error;
         }
 
-        if (error instanceof OpenAI.APIError) {
-            if (error.code === 'insufficient_quota') {
-                throw new AppError(
-                    409,
-                    'OpenAI quota exhausted.',
-                );
-            }
-
-            throw providerError(error.status);
+        // Connection establishment failed before
+        // the request could be transmitted.
+        if (
+            error instanceof TypeError &&
+            error.cause instanceof Error &&
+            'code' in error.cause &&
+            error.cause.code === 'UND_ERR_CONNECT_TIMEOUT'
+        ) {
+            throw new AppError('CONNECT_TIMEOUT');
         }
 
-        throw new AppError(
-            502,
-            'AI response was unavailable or invalid.',
-        );
+        if (error instanceof OpenAI.APIError) {
+            throw providerError(
+                error.status,
+                error.code ?? '',
+                retryAfter(error.headers),
+            );
+        }
+
+        if (
+            error instanceof z.ZodError ||
+            error instanceof SyntaxError
+        ) {
+            throw new AppError('INVALID_OUTPUT');
+        }
+
+        throw new AppError('OUTCOME_UNKNOWN');
     }
 }

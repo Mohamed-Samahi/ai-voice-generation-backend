@@ -1,7 +1,13 @@
+import type {
+    ErrorCode,
+    Recovery,
+} from '../../shared/errors/app-error.ts';
+
 export type SessionStatus =
     | 'idle'
     | 'processing'
     | 'prepared'
+    | 'generated'
     | 'reviewing'
     | 'failed'
     | 'approved';
@@ -53,10 +59,21 @@ export interface ScriptSentence {
 }
 
 export interface WorkflowFailure {
+    id: string;
+
+    code: ErrorCode;
+
+    recovery: Recovery;
+
     step: WorkflowStep;
+
     sentenceId: string | null;
+
     message: string;
+
     retryable: boolean;
+
+    retryAt?: number;
 }
 
 export interface Session {
@@ -73,6 +90,7 @@ export interface Session {
     currentStep: WorkflowStep | null;
 
     failure: WorkflowFailure | null;
+    progress: Progress;
 
     createdAt: Date;
     lastActivityAt: Date;
@@ -91,6 +109,7 @@ export interface SessionResponse {
     hasFinalAudio: boolean;
 
     failure: WorkflowFailure | null;
+    progress: Progress;
 
     createdAt: Date;
     expiresAt: Date;
@@ -98,4 +117,25 @@ export interface SessionResponse {
 
 export interface CreateSessionResponse extends SessionResponse {
     sessionToken: string;
+}
+
+export interface Progress {
+    stage:
+    | 'idle'
+    | 'running'
+    | 'waiting'
+    | 'completed'
+    | 'failed';
+
+    step: WorkflowStep | null;
+
+    attempt: number;
+
+    sentenceNumber: number | null;
+
+    totalSentences: number;
+
+    message: string;
+
+    retryAt?: number;
 }

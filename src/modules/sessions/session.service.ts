@@ -35,6 +35,8 @@ const toSessionResponse = (
 
     failure: session.failure,
 
+    progress: session.progress,
+
     createdAt: session.createdAt,
     expiresAt: session.expiresAt,
 });

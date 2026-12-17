@@ -108,10 +108,7 @@ export const getProviderApiKey = async (
     const apiKey = settings[field];
 
     if (!apiKey) {
-        throw new AppError(
-            409,
-            `${field} has not been configured`,
-        );
+        throw new AppError('VOICE_KEY');
     }
 
     return decrypt(apiKey.encrypted, field);
@@ -122,10 +119,7 @@ export const getScriptConfig = async () => {
         await settingsRepository.findSettings();
 
     if (!scriptTaggingPrompt.trim()) {
-        throw new AppError(
-            409,
-            'Configure the script tagging prompt first.',
-        );
+        throw new AppError('PROMPT_MISSING');
     }
 
     return { scriptTaggingPrompt };

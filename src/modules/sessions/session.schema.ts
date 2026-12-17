@@ -20,3 +20,11 @@ export const createSessionSchema = z.object({
 export type CreateSessionInput = z.infer<
     typeof createSessionSchema
 >['body'];
+
+export const retrySchema = z.object({
+    body: z.strictObject({
+        failureId: z.uuid(),
+
+        usageChecked: z.boolean().optional(),
+    }),
+});

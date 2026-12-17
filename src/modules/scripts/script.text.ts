@@ -8,7 +8,7 @@ const words = new Intl.Segmenter('ar', { granularity: 'word' });
 export function indexScript(text: string): ScriptSentence[] {
     // Prevent pre-existing delivery instructions from bypassing the tag list.
     if (/\[[^\]\n]*[a-zA-Z][^\]\n]*\]/u.test(text)) {
-        throw new AppError(422, 'Submit the original text without English bracketed directions.');
+        throw new AppError('DIRECTIONS');
     }
 
     const result: ScriptSentence[] = [];
@@ -51,7 +51,7 @@ export function indexScript(text: string): ScriptSentence[] {
     }
 
     const last = result.at(-1);
-    if (!last) throw new AppError(422, 'No readable words found.');
+    if (!last) throw new AppError('EMPTY_SCRIPT');
     last.originalText += prefix;
     return result;
 }
@@ -66,7 +66,7 @@ export function renderScript(
 
     for (const { wordId, tag } of plan.placements) {
         if (!ids.has(wordId) || tags.has(wordId)) {
-            throw new AppError(502, 'Invalid or repeated tag position.');
+            throw new AppError('INVALID_OUTPUT');
         }
         tags.set(wordId, tag);
     }

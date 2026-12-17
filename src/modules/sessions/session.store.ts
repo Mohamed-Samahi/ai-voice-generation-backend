@@ -9,6 +9,10 @@ import { logger } from '../../shared/logger/logger.ts';
 
 import type { Session } from './session.types.ts';
 
+import {
+    closeStreams,
+} from '../workflow/progress.ts';
+
 const SESSION_TTL_MS =
     env.SESSION_TTL_MINUTES * 60_000;
 
@@ -59,6 +63,8 @@ const releaseSession = (
 
     entry.execution?.abort();
 
+    closeStreams(entry.session);
+
     entry.audioBuffers.clear();
     entry.audioBytes = 0;
 
@@ -97,10 +103,7 @@ const getEntry = (token: string): SessionEntry => {
     const entry = sessions.get(token);
 
     if (!entry) {
-        throw new AppError(
-            404,
-            'Session not found or expired',
-        );
+        throw new AppError('SESSION_MISSING');
     }
 
     const expired =
@@ -109,10 +112,7 @@ const getEntry = (token: string): SessionEntry => {
     if (expired && !entry.execution) {
         releaseSession(token, entry);
 
-        throw new AppError(
-            404,
-            'Session not found or expired',
-        );
+        throw new AppError('SESSION_MISSING');
     }
 
     touchSession(entry.session);
@@ -129,10 +129,7 @@ export const createSession = (
     cleanupExpiredSessions();
 
     if (sessions.size >= env.MAX_ACTIVE_SESSIONS) {
-        throw new AppError(
-            429,
-            'Maximum active session limit reached',
-        );
+        throw new AppError('SESSION_LIMIT');
     }
 
     const token = randomBytes(32).toString('hex');
@@ -153,6 +150,15 @@ export const createSession = (
         currentStep: null,
 
         failure: null,
+
+        progress: {
+            stage: 'idle',
+            step: null,
+            attempt: 0,
+            sentenceNumber: null,
+            totalSentences: 0,
+            message: 'الجلسة جاهزة.',
+        },
 
         createdAt: now,
         lastActivityAt: now,
@@ -213,10 +219,7 @@ const saveAudio = (
         entry.audioBytes - previousSize + buffer.length;
 
     if (nextSize > MAX_AUDIO_BYTES) {
-        throw new AppError(
-            413,
-            'Session audio storage limit exceeded',
-        );
+        throw new AppError('AUDIO_LIMIT');
     }
 
     entry.audioBuffers.set(key, Buffer.from(buffer));
@@ -247,10 +250,7 @@ export const getSentenceAudio = (
     );
 
     if (!buffer) {
-        throw new AppError(
-            404,
-            'Sentence audio is not available',
-        );
+        throw new AppError('CLIP_MISSING');
     }
 
     return buffer;
@@ -273,10 +273,7 @@ export const getFinalAudio = (
     );
 
     if (!buffer) {
-        throw new AppError(
-            404,
-            'Final audio is not available',
-        );
+        throw new AppError('FINAL_MISSING');
     }
 
     return buffer;
@@ -307,10 +304,7 @@ export const runExclusive = async <T>(
     const entry = getEntry(token);
 
     if (entry.execution) {
-        throw new AppError(
-            409,
-            'A workflow is already running for this session',
-        );
+        throw new AppError('BUSY');
     }
 
     const controller = new AbortController();

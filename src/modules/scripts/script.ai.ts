@@ -74,10 +74,7 @@ export async function planTags(
     );
 
     if (!hasOpeningTag) {
-        throw new AppError(
-            502,
-            'Missing opening delivery tag.',
-        );
+        throw new AppError('INVALID_OUTPUT');
     }
 
     return plan;

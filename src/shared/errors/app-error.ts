@@ -1,40 +1,272 @@
-type AppErrorStatus =
-    | 400
-    | 401
-    | 403
-    | 404
-    | 409
-    | 413
-    | 415
-    | 422
-    | 429
-    | 502
-    | 504;
+/**
+ * Centralized application error catalog.
+ *
+ * Each error defines its HTTP status, recovery policy
+ * and public Arabic message.
+ *
+ * Internal exception messages and provider responses
+ * must never be forwarded directly to the frontend.
+ */
+const catalog = {
+    INTERNAL: [
+        500,
+        'stop',
+        'حدث خطأ داخلي. يرجى المحاولة لاحقًا.',
+    ],
+
+    VALIDATION: [
+        422,
+        'stop',
+        'تحقّق من الحقول المطلوبة.',
+    ],
+
+    BAD_JSON: [
+        400,
+        'stop',
+        'تنسيق بيانات الطلب غير صحيح.',
+    ],
+
+    BAD_BODY: [
+        400,
+        'stop',
+        'تعذّر قراءة بيانات الطلب.',
+    ],
+
+    BODY_LIMIT: [
+        413,
+        'stop',
+        'حجم الطلب أكبر من الحد المسموح به.',
+    ],
+
+    ENCODING: [
+        415,
+        'stop',
+        'ترميز الطلب غير مدعوم.',
+    ],
+
+    ROUTE_MISSING: [
+        404,
+        'stop',
+        'المسار المطلوب غير موجود.',
+    ],
+
+    TOKEN_REQUIRED: [
+        401,
+        'stop',
+        'رمز الجلسة مفقود أو غير صالح.',
+    ],
+
+    SESSION_MISSING: [
+        404,
+        'stop',
+        'انتهت صلاحية الجلسة أو لم تعد موجودة. ابدأ جلسة جديدة.',
+    ],
+
+    SESSION_CLOSED: [
+        409,
+        'stop',
+        'أُغلقت الجلسة.',
+    ],
+
+    SESSION_LIMIT: [
+        429,
+        'stop',
+        'بلغ عدد الجلسات الحد الأقصى. أغلق جلسة أو انتظر قليلًا.',
+    ],
+
+    STREAM_LIMIT: [
+        429,
+        'stop',
+        'بلغ عدد اتصالات المتابعة الحد الأقصى لهذه الجلسة.',
+    ],
+
+    BUSY: [
+        409,
+        'stop',
+        'هناك عملية قيد التنفيذ في هذه الجلسة.',
+    ],
+
+    STALE_RETRY: [
+        409,
+        'stop',
+        'تغيّرت حالة الجلسة. حدّث الحالة قبل إعادة المحاولة.',
+    ],
+
+    RETRY_REQUIRED: [
+        409,
+        'stop',
+        'استخدم إعادة المحاولة للمتابعة من الخطوة المتوقفة.',
+    ],
+
+    REVIEW_REQUIRED: [
+        409,
+        'stop',
+        'راجع سجل الاستخدام وأكّد رغبتك في إرسال طلب جديد.',
+    ],
+
+    TOO_EARLY: [
+        429,
+        'stop',
+        'انتظر انتهاء مهلة المزوّد قبل إعادة المحاولة.',
+    ],
+
+    NO_SCRIPT: [
+        409,
+        'stop',
+        'جهّز النص أولًا.',
+    ],
+
+    AUDIO_LIMIT: [
+        413,
+        'stop',
+        'تجاوز الصوت سعة الجلسة. استخدم نصًا أقصر.',
+    ],
+
+    CLIP_MISSING: [
+        404,
+        'stop',
+        'المقطع الصوتي غير متاح.',
+    ],
+
+    FINAL_MISSING: [
+        404,
+        'stop',
+        'التسجيل النهائي غير جاهز.',
+    ],
+
+    VOICE_KEY: [
+        409,
+        'fix',
+        'أضف مفتاح خدمة الصوت في الإعدادات أولًا.',
+    ],
+
+    PROMPT_MISSING: [
+        409,
+        'fix',
+        'أضف تعليمات إعداد النص في الإعدادات أولًا.',
+    ],
+
+    DIRECTIONS: [
+        422,
+        'stop',
+        'أرسل النص الأصلي دون توجيهات إنجليزية بين أقواس مربعة.',
+    ],
+
+    EMPTY_SCRIPT: [
+        422,
+        'stop',
+        'لم نجد كلمات قابلة للقراءة في النص.',
+    ],
+
+    PROVIDER_AUTH: [
+        409,
+        'fix',
+        'تحقّق من مفتاح الخدمة وصلاحيات المشروع.',
+    ],
+
+    MODEL_MISSING: [
+        409,
+        'fix',
+        'النموذج المحدد غير متاح. تحقّق من إعدادات الخدمة.',
+    ],
+
+    PROVIDER_REQUEST: [
+        502,
+        'fix',
+        'رفض المزوّد الطلب. تحقّق من إعدادات النموذج.',
+    ],
+
+    QUOTA: [
+        409,
+        'fix',
+        'نفد الرصيد أو الحصة المتاحة. تحقّق من حسابك قبل المتابعة.',
+    ],
+
+    RATE_LIMIT: [
+        429,
+        'auto',
+        'تجاوزت الحد المؤقت للطلبات. انتظر قليلًا ثم أعد المحاولة.',
+    ],
+
+    LIMIT_UNKNOWN: [
+        429,
+        'fix',
+        'بلغت حدّ الطلبات. تحقّق من الحصة المتاحة قبل المتابعة.',
+    ],
+
+    UNAVAILABLE: [
+        503,
+        'auto',
+        'الخدمة غير متاحة مؤقتًا.',
+    ],
+
+    CONNECT_TIMEOUT: [
+        504,
+        'auto',
+        'تعذّر الاتصال بالخدمة في الوقت المحدد.',
+    ],
+
+    TIMEOUT: [
+        504,
+        'review',
+        'انتهت المهلة وقد يكون الطلب قد نُفّذ. راجع الاستهلاك قبل إعادة المحاولة.',
+    ],
+
+    OUTCOME_UNKNOWN: [
+        502,
+        'review',
+        'تعذّر تأكيد نتيجة الطلب. راجع الاستهلاك لتجنّب رسوم مكرّرة.',
+    ],
+
+    INVALID_OUTPUT: [
+        502,
+        'review',
+        'لم تُرجع الخدمة نتيجة صالحة. قد تُحتسب تكلفة إضافية عند إعادة المحاولة.',
+    ],
+} as const;
+
+export type ErrorCode = keyof typeof catalog;
+
+export type Recovery =
+    (typeof catalog)[ErrorCode][1];
 
 export interface ValidationError {
     field: string;
     message: string;
 }
 
-interface AppErrorOptions extends ErrorOptions {
+interface Options extends ErrorOptions {
     errors?: ValidationError[];
+    retryAfterMs?: number;
 }
 
 export class AppError extends Error {
-    readonly statusCode: AppErrorStatus;
+    readonly code: ErrorCode;
+    readonly statusCode: number;
+    readonly recovery: Recovery;
+    readonly publicMessage: string;
+
     readonly errors?: ValidationError[];
+    readonly retryAfterMs: number;
 
     constructor(
-        statusCode: AppErrorStatus,
-        message: string,
-        options?: AppErrorOptions,
+        code: ErrorCode,
+        options?: Options,
     ) {
-        super(message, options);
+        super(code, options);
 
         this.name = 'AppError';
-        this.statusCode = statusCode;
+        this.code = code;
+
+        [
+            this.statusCode,
+            this.recovery,
+            this.publicMessage,
+        ] = catalog[code];
+
         this.errors = options?.errors;
 
-        Error.captureStackTrace(this, AppError);
+        this.retryAfterMs =
+            options?.retryAfterMs ?? 0;
     }
 }

@@ -1,30 +1,18 @@
-import type { ErrorRequestHandler } from 'express';
+import type {
+    ErrorRequestHandler,
+} from 'express';
 
-import { normalizeError } from '../errors/normalize-error.ts';
-import { logger } from '../logger/logger.ts';
+import {
+    normalizeError,
+} from '../errors/normalize-error.ts';
 
-/**
- * Extract diagnostic information without serializing raw errors,
- * request bodies, database queries, or exception messages.
- */
-const getErrorDetails = (error: unknown) => {
-    if (!(error instanceof Error)) {
-        return {
-            errorName: 'UnknownError',
-        };
-    }
+import {
+    logger,
+} from '../logger/logger.ts';
 
-    const stack = error.stack
-        ?.split('\n')
-        .filter((line) => /^\s+at\s/.test(line))
-        .slice(0, 15)
-        .join('\n');
-
-    return {
-        errorName: error.name,
-        stack,
-    };
-};
+import {
+    WorkflowError,
+} from '../../modules/workflow/workflow.ts';
 
 export const errorHandler: ErrorRequestHandler = (
     error: unknown,
@@ -34,28 +22,41 @@ export const errorHandler: ErrorRequestHandler = (
 ) => {
     if (res.headersSent) {
         next(error);
+
         return;
     }
+
+    const failure =
+        error instanceof WorkflowError
+            ? error.failure
+            : undefined;
 
     const appError = normalizeError(error);
 
-    if (appError) {
-        res.status(appError.statusCode).json({
-            message: appError.message,
-            ...(appError.errors && {
-                errors: appError.errors,
-            }),
-        });
+    if (appError.code === 'INTERNAL') {
+        logger.error('Unexpected request failure', {
+            code: appError.code,
 
-        return;
+            statusCode: 500,
+        });
     }
 
-    logger.error('Unexpected request failure', {
-        ...getErrorDetails(error),
-        statusCode: 500,
-    });
+    if (appError.retryAfterMs) {
+        res.setHeader(
+            'Retry-After',
+            Math.ceil(appError.retryAfterMs / 1000),
+        );
+    }
 
-    res.status(500).json({
-        message: 'Internal server error',
+    res.status(appError.statusCode).json({
+        code: appError.code,
+
+        message:
+            failure?.message ??
+            appError.publicMessage,
+
+        errors: appError.errors,
+
+        failure,
     });
 };
