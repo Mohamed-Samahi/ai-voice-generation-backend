@@ -3,6 +3,10 @@ import type {
     Recovery,
 } from '../../shared/errors/app-error.ts';
 
+import type {
+    SpeechConfig,
+} from '../../shared/elevenlabs/elevenlabs.tts.ts';
+
 export type SessionStatus =
     | 'idle'
     | 'processing'
@@ -85,6 +89,8 @@ export interface Session {
     sentences: ScriptSentence[];
 
     dictionaryVersionId: string | null;
+
+    speechConfig: SpeechConfig | null;
 
     status: SessionStatus;
     currentStep: WorkflowStep | null;

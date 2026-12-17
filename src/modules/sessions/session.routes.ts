@@ -2,6 +2,8 @@ import { Router } from 'express';
 
 import * as sessionController from './session.controller.ts';
 
+import * as audioController from '../audio/audio.controller.ts';
+
 const router = Router();
 
 router.use((_req, res, next) => {
@@ -38,6 +40,16 @@ router.get(
 router.post(
     '/current/retry',
     sessionController.retry,
+);
+
+router.post(
+    '/current/audio',
+    audioController.generateAudio,
+);
+
+router.get(
+    '/current/audio/:sentenceId',
+    audioController.getSentenceAudio,
 );
 
 export default router;

@@ -57,6 +57,11 @@ const envSchema = z.object({
         .min(1)
         .max(50_000)
         .default(10_000),
+
+    ELEVENLABS_DICTIONARY_ID: z.string()
+        .trim()
+        .max(128)
+        .default(''),
 });
 
 const result = envSchema.safeParse(process.env);

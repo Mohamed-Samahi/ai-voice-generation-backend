@@ -146,6 +146,8 @@ export const createSession = (
 
         dictionaryVersionId: null,
 
+        speechConfig: null,
+
         status: 'idle',
         currentStep: null,
 
@@ -285,6 +287,14 @@ export const hasFinalAudio = (
     return getEntry(token)
         .audioBuffers
         .has(FINAL_AUDIO_KEY);
+};
+
+export const getRemainingAudioBytes = (
+    token: string,
+): number => {
+    const entry = getEntry(token);
+
+    return MAX_AUDIO_BYTES - entry.audioBytes;
 };
 
 /**

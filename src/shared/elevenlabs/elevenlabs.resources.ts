@@ -1,0 +1,219 @@
+import { z } from 'zod';
+
+import {
+    AppError,
+} from '../errors/app-error.ts';
+
+import {
+    elevenLabsRequest,
+} from './elevenlabs.client.ts';
+
+const voiceSchema = z.object({
+    voice_id: z.string().min(1),
+
+    name: z.string(),
+
+    category: z.string().nullish(),
+
+    preview_url: z.string().nullish(),
+});
+
+const voicesResponseSchema = z.object({
+    voices: z.array(voiceSchema),
+
+    has_more: z.boolean(),
+
+    next_page_token: z.string().nullish(),
+});
+
+const dictionarySchema = z.object({
+    id: z.string().min(1),
+
+    name: z.string(),
+
+    latest_version_id: z.string().min(1),
+});
+
+const dictionariesResponseSchema = z.object({
+    pronunciation_dictionaries:
+        z.array(dictionarySchema),
+
+    has_more: z.boolean(),
+
+    next_cursor: z.string().nullish(),
+});
+
+export interface Voice {
+    id: string;
+    name: string;
+    category: string | null;
+    previewUrl: string | null;
+}
+
+export interface PronunciationDictionary {
+    id: string;
+    name: string;
+    versionId: string;
+}
+
+/**
+ * Retrieve all account voices through the paginated
+ * ElevenLabs V2 voices endpoint.
+ */
+export async function listVoices(
+    apiKey: string,
+    signal?: AbortSignal,
+): Promise<Voice[]> {
+    const voices = new Map<string, Voice>();
+
+    const visited = new Set<string>();
+
+    let cursor: string | undefined;
+
+    do {
+        const query = new URLSearchParams({
+            page_size: '100',
+        });
+
+        if (cursor) {
+            query.set('next_page_token', cursor);
+        }
+
+        const page = await elevenLabsRequest(
+            `/v2/voices?${query.toString()}`,
+
+            { apiKey, signal },
+
+            async response =>
+                voicesResponseSchema.parse(
+                    await response.json(),
+                ),
+        );
+
+        for (const voice of page.voices) {
+            voices.set(voice.voice_id, {
+                id: voice.voice_id,
+
+                name: voice.name,
+
+                category: voice.category ?? null,
+
+                previewUrl: voice.preview_url ?? null,
+            });
+        }
+
+        if (!page.has_more) {
+            break;
+        }
+
+        const next = page.next_page_token;
+
+        if (!next || visited.has(next)) {
+            throw new AppError('VOICE_SERVICE_ERROR');
+        }
+
+        visited.add(next);
+
+        cursor = next;
+    } while (cursor);
+
+    return [...voices.values()];
+}
+
+/**
+ * Retrieve available non-archived dictionaries.
+ */
+export async function listDictionaries(
+    apiKey: string,
+    signal?: AbortSignal,
+): Promise<PronunciationDictionary[]> {
+    const dictionaries =
+        new Map<string, PronunciationDictionary>();
+
+    const visited = new Set<string>();
+
+    let cursor: string | undefined;
+
+    do {
+        const query = new URLSearchParams({
+            page_size: '100',
+            include_archived: 'false',
+        });
+
+        if (cursor) {
+            query.set('cursor', cursor);
+        }
+
+        const page = await elevenLabsRequest(
+            `/v1/pronunciation-dictionaries?${query}`,
+
+            { apiKey, signal },
+
+            async response =>
+                dictionariesResponseSchema.parse(
+                    await response.json(),
+                ),
+        );
+
+        for (const dictionary of
+            page.pronunciation_dictionaries) {
+            dictionaries.set(dictionary.id, {
+                id: dictionary.id,
+
+                name: dictionary.name,
+
+                versionId: dictionary.latest_version_id,
+            });
+        }
+
+        if (!page.has_more) {
+            break;
+        }
+
+        const next = page.next_cursor;
+
+        if (!next || visited.has(next)) {
+            throw new AppError('DICTIONARY_UNAVAILABLE');
+        }
+
+        visited.add(next);
+
+        cursor = next;
+    } while (cursor);
+
+    return [...dictionaries.values()];
+}
+
+/**
+ * Resolve the latest dictionary version before
+ * starting a new generation workflow.
+ */
+export async function getDictionary(
+    apiKey: string,
+    dictionaryId: string,
+    signal?: AbortSignal,
+): Promise<PronunciationDictionary> {
+    const dictionary = await elevenLabsRequest(
+        `/v1/pronunciation-dictionaries/${encodeURIComponent(dictionaryId)
+        }`,
+
+        { apiKey, signal },
+
+        async response =>
+            dictionarySchema.parse(
+                await response.json(),
+            ),
+    );
+
+    if (dictionary.id !== dictionaryId) {
+        throw new AppError('DICTIONARY_UNAVAILABLE');
+    }
+
+    return {
+        id: dictionary.id,
+
+        name: dictionary.name,
+
+        versionId: dictionary.latest_version_id,
+    };
+}
