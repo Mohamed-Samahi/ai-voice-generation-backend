@@ -217,3 +217,160 @@ export async function getDictionary(
         versionId: dictionary.latest_version_id,
     };
 }
+
+const dictionaryRuleSchema =
+    z.discriminatedUnion('type', [
+        z.object({
+            type: z.literal('alias'),
+
+            string_to_replace:
+                z.string().min(1),
+
+            alias:
+                z.string().min(1),
+        }),
+
+        z.object({
+            type: z.literal('phoneme'),
+
+            string_to_replace:
+                z.string().min(1),
+
+            alphabet:
+                z.string().min(1),
+
+            phoneme:
+                z.string().min(1),
+        }),
+    ]);
+
+const dictionaryDetailsSchema =
+    dictionarySchema.extend({
+        latest_version_rules_num:
+            z.number().int().nonnegative(),
+
+        permission_on_resource:
+            z.enum([
+                'admin',
+                'editor',
+                'commenter',
+                'viewer',
+            ]).nullish(),
+
+        rules:
+            z.array(dictionaryRuleSchema),
+    });
+
+export type DictionaryPermission =
+    | 'admin'
+    | 'editor'
+    | 'commenter'
+    | 'viewer'
+    | null;
+
+export type DictionaryRule =
+    | {
+        type: 'alias';
+
+        text: string;
+
+        alias: string;
+    }
+    | {
+        type: 'phoneme';
+
+        text: string;
+
+        alphabet: string;
+
+        phoneme: string;
+    };
+
+export interface DictionaryDetails
+    extends PronunciationDictionary {
+    permission: DictionaryPermission;
+
+    rules: DictionaryRule[];
+}
+
+export async function getDictionaryWithRules(
+    apiKey: string,
+
+    dictionaryId: string,
+
+    signal?: AbortSignal,
+): Promise<DictionaryDetails> {
+    const path =
+        '/v1/pronunciation-dictionaries/' +
+        encodeURIComponent(dictionaryId);
+
+    const dictionary =
+        await elevenLabsRequest(
+            path,
+
+            {
+                apiKey,
+                signal,
+            },
+
+            async response =>
+                dictionaryDetailsSchema.parse(
+                    await response.json(),
+                ),
+        );
+
+    if (
+        dictionary.id !== dictionaryId ||
+        dictionary.latest_version_rules_num !==
+        dictionary.rules.length
+    ) {
+        throw new AppError(
+            'DICTIONARY_UNAVAILABLE',
+        );
+    }
+
+    const rules: DictionaryRule[] =
+        dictionary.rules.map(rule => {
+            if (rule.type === 'alias') {
+                return {
+                    type: 'alias',
+
+                    text:
+                        rule.string_to_replace,
+
+                    alias:
+                        rule.alias,
+                };
+            }
+
+            return {
+                type: 'phoneme',
+
+                text:
+                    rule.string_to_replace,
+
+                alphabet:
+                    rule.alphabet,
+
+                phoneme:
+                    rule.phoneme,
+            };
+        });
+
+    return {
+        id:
+            dictionary.id,
+
+        name:
+            dictionary.name,
+
+        versionId:
+            dictionary.latest_version_id,
+
+        permission:
+            dictionary.permission_on_resource ??
+            null,
+
+        rules,
+    };
+}
