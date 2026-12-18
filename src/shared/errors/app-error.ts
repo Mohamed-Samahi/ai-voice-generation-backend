@@ -282,6 +282,36 @@ const catalog = {
         'stop',
         'يتجاوز طول الجملة الحد المسموح به لخدمة توليد الصوت.',
     ],
+
+    MERGE_FAILED: [
+        500,
+        'fix',
+        'تعذّر دمج الصوت. تحقّق من تثبيت FFmpeg ثم أعد المحاولة.',
+    ],
+
+    MERGE_TIMEOUT: [
+        504,
+        'fix',
+        'انتهت مهلة دمج الصوت. أعد المحاولة دون إعادة توليد المقاطع.',
+    ],
+
+    APPROVAL_REQUIRED: [
+        409,
+        'stop',
+        'اعتمد التسجيل قبل تنزيله.',
+    ],
+
+    REVIEW_REQUIRED_AUDIO: [
+        409,
+        'stop',
+        'التسجيل غير جاهز للمراجعة.',
+    ],
+
+    ALREADY_APPROVED: [
+        409,
+        'stop',
+        'تم اعتماد التسجيل ولا يمكن تعديله.',
+    ],
 } as const;
 
 export type ErrorCode = keyof typeof catalog;

@@ -52,4 +52,19 @@ router.get(
     audioController.getSentenceAudio,
 );
 
+router.get(
+    '/current/audio',
+    audioController.preview,
+);
+
+router.post(
+    '/current/approve',
+    audioController.approve,
+);
+
+router.get(
+    '/current/download',
+    audioController.download,
+);
+
 export default router;

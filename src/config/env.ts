@@ -62,6 +62,11 @@ const envSchema = z.object({
         .trim()
         .max(128)
         .default(''),
+
+    FFMPEG_PATH: z.string()
+        .trim()
+        .min(1)
+        .default('ffmpeg'),
 });
 
 const result = envSchema.safeParse(process.env);

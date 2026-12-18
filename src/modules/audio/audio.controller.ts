@@ -1,4 +1,6 @@
 import type {
+    Request,
+    Response,
     RequestHandler,
 } from 'express';
 
@@ -49,28 +51,144 @@ export const generateAudio: RequestHandler = async (
     res.status(200).json(result);
 };
 
+/**
+ * Shared MP3 response handler.
+ *
+ * Supports:
+ * - Full playback
+ * - Individual sentence playback
+ * - Partial content requests
+ * - MP3 downloads
+ * - HEAD requests
+ */
+function sendMp3(
+    req: Request,
+    res: Response,
+    audio: Buffer,
+    download = false,
+): void {
+    res.set({
+        'Content-Type': 'audio/mpeg',
+
+        'Accept-Ranges': 'bytes',
+
+        'Cache-Control': 'private, no-store',
+
+        'Content-Disposition': download
+            ? 'attachment; filename="recording.mp3"'
+            : 'inline',
+    });
+
+    const ranges = req.range(audio.length);
+
+    if (ranges === -1) {
+        res.set(
+            'Content-Range',
+            `bytes */${audio.length}`,
+        );
+
+        res.status(416).end();
+
+        return;
+    }
+
+    if (
+        Array.isArray(ranges) &&
+        ranges.type === 'bytes' &&
+        ranges.length === 1
+    ) {
+        const { start, end } = ranges[0];
+
+        res.status(206).set(
+            'Content-Range',
+
+            `bytes ${start}-${end}/${audio.length}`,
+        );
+
+        // subarray creates a view over existing memory
+        // without copying the underlying audio buffer.
+        audio = audio.subarray(
+            start,
+            end + 1,
+        );
+    }
+
+    res.set(
+        'Content-Length',
+        String(audio.length),
+    );
+
+    res.end(
+        req.method === 'HEAD'
+            ? undefined
+            : audio,
+    );
+}
+
+/**
+ * Individual sentence playback.
+ */
 export const getSentenceAudio: RequestHandler<{
     sentenceId: string;
 }> = (
     req,
     res,
 ) => {
-        const token = getSessionToken(req);
-
         const audio = audioService.getAudioClip(
-            token,
+            getSessionToken(req),
+
             req.params.sentenceId,
         );
 
-        res.set({
-            'Content-Type': 'audio/mpeg',
-
-            'Content-Length': String(audio.length),
-
-            'Content-Disposition': 'inline',
-
-            'Cache-Control': 'no-store',
-        });
-
-        res.status(200).end(audio);
+        sendMp3(req, res, audio);
     };
+
+/**
+ * Complete recording playback.
+ */
+export const preview: RequestHandler = (
+    req,
+    res,
+) => {
+    const audio = audioService.getRecording(
+        getSessionToken(req),
+    );
+
+    sendMp3(req, res, audio);
+};
+
+/**
+ * Approve the complete recording.
+ */
+export const approve: RequestHandler = async (
+    req,
+    res,
+) => {
+    const result =
+        await audioService.approveRecording(
+            getSessionToken(req),
+        );
+
+    res.status(200).json(result);
+};
+
+/**
+ * Download the approved recording.
+ */
+export const download: RequestHandler = (
+    req,
+    res,
+) => {
+    const audio = audioService.getRecording(
+        getSessionToken(req),
+
+        true,
+    );
+
+    sendMp3(
+        req,
+        res,
+        audio,
+        true,
+    );
+};

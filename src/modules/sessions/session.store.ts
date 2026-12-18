@@ -202,10 +202,12 @@ export const deleteSession = (
 };
 
 /**
- * Centralized audio storage.
+ * Centralized session audio storage.
  *
- * Memory accounting considers the previous buffer size when
- * replacing an existing clip during selective regeneration.
+ * Replacing any sentence invalidates the previously
+ * assembled recording.
+ *
+ * Approved recordings remain immutable.
  */
 const saveAudio = (
     token: string,
@@ -217,14 +219,38 @@ const saveAudio = (
     const previousSize =
         entry.audioBuffers.get(key)?.length ?? 0;
 
+    const isClip = key !== FINAL_AUDIO_KEY;
+
+    if (
+        isClip &&
+        entry.session.status === 'approved'
+    ) {
+        throw new AppError('ALREADY_APPROVED');
+    }
+
+    const staleBytes = isClip
+        ? entry.audioBuffers
+            .get(FINAL_AUDIO_KEY)?.length ?? 0
+        : 0;
+
     const nextSize =
-        entry.audioBytes - previousSize + buffer.length;
+        entry.audioBytes -
+        previousSize -
+        staleBytes +
+        buffer.length;
 
     if (nextSize > MAX_AUDIO_BYTES) {
         throw new AppError('AUDIO_LIMIT');
     }
 
-    entry.audioBuffers.set(key, Buffer.from(buffer));
+    entry.audioBuffers.set(
+        key,
+        Buffer.from(buffer),
+    );
+
+    if (isClip) {
+        entry.audioBuffers.delete(FINAL_AUDIO_KEY);
+    }
 
     entry.audioBytes = nextSize;
 };

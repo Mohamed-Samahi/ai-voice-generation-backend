@@ -3,6 +3,10 @@ import {
 } from '../../shared/errors/app-error.ts';
 
 import {
+    getSentenceAudio,
+    getRemainingAudioBytes,
+    hasFinalAudio,
+    saveFinalAudio,
     saveSentenceAudio,
 } from '../sessions/session.store.ts';
 
@@ -14,6 +18,10 @@ import {
     runStep,
     startWorkflow,
 } from './workflow.ts';
+
+import {
+    mergeMp3,
+} from '../audio/merge-mp3.ts';
 
 /**
  * Dependency Injection
@@ -103,6 +111,52 @@ export function generateSentences(
                 );
             }
 
+            /**
+             * Merge successfully generated sentences.
+             *
+             * If FFmpeg fails, all completed sentence buffers
+             * remain available for recovery.
+             *
+             * A retry skips the completed synthesis operations
+             * and executes only the missing merge step.
+             */
+            if (!hasFinalAudio(token)) {
+                await runStep(
+                    session,
+                    signal,
+
+                    {
+                        step: 'audio_merging',
+
+                        provider: 'ffmpeg',
+
+                        nextStatus: 'reviewing',
+                    },
+
+                    async () => {
+                        const clips = session.sentences.map(
+                            sentence =>
+                                getSentenceAudio(
+                                    token,
+                                    sentence.id,
+                                ),
+                        );
+
+                        const audio = await mergeMp3(
+                            clips,
+
+                            getRemainingAudioBytes(token),
+
+                            signal,
+                        );
+
+                        signal.throwIfAborted();
+
+                        saveFinalAudio(token, audio);
+                    },
+                );
+            }
+
             return {
                 sessionId: session.id,
 
@@ -110,6 +164,8 @@ export function generateSentences(
 
                 completedSentences:
                     session.sentences.length,
+
+                hasFinalAudio: hasFinalAudio(token),
             };
         },
     );
