@@ -6,6 +6,7 @@ import * as audioController
 import {
     getDictionaryEntries,
     createDictionary,
+    recoverDictionary,
 } from '../dictionaries/dictionary.controller.ts';
 
 const router = Router();
@@ -35,6 +36,12 @@ router.post(
     '/dictionaries',
 
     createDictionary,
+);
+
+router.post(
+    '/dictionaries/recover',
+
+    recoverDictionary,
 );
 
 router.get(

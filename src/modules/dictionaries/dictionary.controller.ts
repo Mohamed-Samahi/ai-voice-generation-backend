@@ -9,6 +9,7 @@ import {
 import {
     getDictionaryEntriesSchema,
     createDictionarySchema,
+    recoverDictionarySchema,
 } from './dictionary.schema.ts';
 
 import {
@@ -17,6 +18,7 @@ import {
 
 import {
     createUserDictionary,
+    recoverUserDictionary,
 } from './dictionary.mutation.service.ts';
 
 export const getDictionaryEntries =
@@ -51,9 +53,38 @@ export const createDictionary =
                     body.settingsRevision,
                 );
 
-            res.status(201).json({
+            res.status(
+                dictionary.recovered
+                    ? 200
+                    : 201,
+            ).json({
                 message:
-                    'تم إنشاء قاموس النطق واختياره بنجاح.',
+                    dictionary.recovered
+                        ? 'تم استرداد قاموس النطق واختياره بنجاح.'
+                        : 'تم إنشاء قاموس النطق واختياره بنجاح.',
+
+                dictionary,
+            });
+        },
+    );
+
+export const recoverDictionary =
+    validateRequest(
+        recoverDictionarySchema,
+
+        async ({ body }, req, res) => {
+            const { user } = getAuth(req);
+
+            const dictionary =
+                await recoverUserDictionary(
+                    user._id,
+
+                    body.settingsRevision,
+                );
+
+            res.status(200).json({
+                message:
+                    'تم استرداد قاموس النطق بنجاح.',
 
                 dictionary,
             });

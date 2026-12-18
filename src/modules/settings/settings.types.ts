@@ -46,6 +46,12 @@ export interface Settings {
 
     dictionaryCreationPending?: boolean;
 
+    dictionaryCreationAttempt?: {
+        id: string;
+
+        startedAt: Date;
+    } | null;
+
     voiceSettings: VoiceSettings;
 
     selectedVoiceName?: string | null;
@@ -82,6 +88,8 @@ export interface SettingsResponse {
     dictionaryVersionId: string | null;
 
     settingsRevision: number;
+
+    dictionaryCreationPending: boolean;
 
     voiceSettings: VoiceSettings;
 

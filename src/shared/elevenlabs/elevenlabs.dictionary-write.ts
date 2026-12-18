@@ -68,10 +68,21 @@ function toProviderRule(
     };
 }
 
+export function dictionaryCreationDescription(
+    attemptId: string,
+): string {
+    return (
+        'Arabic pronunciation corrections ' +
+        `[creation:${attemptId}]`
+    );
+}
+
 export async function createPronunciationDictionary(
     apiKey: string,
 
     rules: readonly ProviderAliasRule[],
+
+    attemptId: string,
 
     signal?: AbortSignal,
 ) {
@@ -90,7 +101,9 @@ export async function createPronunciationDictionary(
                     'Arabic Narration',
 
                 description:
-                    'Arabic pronunciation corrections',
+                    dictionaryCreationDescription(
+                        attemptId,
+                    ),
 
                 rules:
                     rules.map(toProviderRule),

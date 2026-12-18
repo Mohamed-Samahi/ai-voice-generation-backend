@@ -540,6 +540,24 @@ const catalog = {
         'stop',
         'يجب تأكيد إنشاء قاموس النطق أولًا.',
     ],
+
+    DICTIONARY_CREATION_RECONFIRM: [
+        409,
+        'fix',
+        'لم نعثر على القاموس بعد مراجعة الحساب. يمكنك تأكيد إنشائه مرة أخرى.',
+    ],
+
+    DICTIONARY_RECOVERY_CONFLICT: [
+        409,
+        'fix',
+        'تغيّر محتوى قاموس النطق أثناء التحديث. حدّث بيانات القاموس وأكّد التصحيح مرة أخرى.',
+    ],
+
+    DICTIONARY_RECOVERY_REQUIRED: [
+        409,
+        'review',
+        'لم يتم تأكيد التعديلات السابقة على القاموس. راجع حالة القاموس قبل تأكيد محاولة جديدة.',
+    ],
 } as const;
 
 export type ErrorCode = keyof typeof catalog;

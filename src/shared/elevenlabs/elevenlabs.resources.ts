@@ -31,7 +31,11 @@ const dictionarySchema = z.object({
 
     name: z.string(),
 
-    latest_version_id: z.string().min(1),
+    description:
+        z.string().nullish(),
+
+    latest_version_id:
+        z.string().min(1),
 
     latest_version_rules_num:
         z.number().int().nonnegative().optional(),
@@ -55,9 +59,14 @@ export interface Voice {
 
 export interface PronunciationDictionary {
     id: string;
+
     name: string;
+
     versionId: string;
+
     totalRules?: number;
+
+    description?: string | null;
 }
 
 /**
@@ -166,7 +175,13 @@ export async function listDictionaries(
 
                 name: dictionary.name,
 
-                versionId: dictionary.latest_version_id,
+                versionId:
+                    dictionary.latest_version_id,
+
+                ...(dictionary.description !== undefined && {
+                    description:
+                        dictionary.description,
+                }),
             });
         }
 
@@ -409,6 +424,9 @@ export async function getDictionaryWithRules(
 
         name:
             dictionary.name,
+
+        description:
+            dictionary.description ?? null,
 
         versionId:
             dictionary.latest_version_id,

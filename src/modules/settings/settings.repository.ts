@@ -82,6 +82,8 @@ export function defaultSettings(
 
         dictionaryCreationPending: false,
 
+        dictionaryCreationAttempt: null,
+
         voiceSettings: {
             stability: 0.5,
 

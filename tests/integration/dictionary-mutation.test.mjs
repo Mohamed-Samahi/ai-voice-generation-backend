@@ -118,6 +118,37 @@ describe('Confirmed pronunciation mutations', () => {
             }),
         );
 
+        // Simulate the provider state after the write.
+        dictionary.mockImplementationOnce(
+            async () => providerDictionary({
+                version: 'version-2',
+
+                rules: [
+                    {
+                        type: 'alias',
+
+                        string_to_replace:
+                            'عَلَمٌ',
+
+                        alias:
+                            'عَلَمُ',
+                    },
+
+                    existingRules[1],
+
+                    {
+                        type: 'alias',
+
+                        string_to_replace:
+                            'قَدَّرَ',
+
+                        alias:
+                            'قَدَّرْ',
+                    },
+                ],
+            }),
+        );
+
         const result = await applyUpdate([
             {
                 text: 'عَلَمٌ',
@@ -441,6 +472,34 @@ describe('Confirmed pronunciation mutations', () => {
                 version_rules_num: 1,
 
                 permission_on_resource: 'admin',
+            }),
+        );
+
+        dictionary.mockImplementationOnce(
+            async () => Response.json({
+                id: 'new-dictionary',
+
+                name: 'Arabic Narration',
+
+                latest_version_id:
+                    'initial-version',
+
+                latest_version_rules_num: 1,
+
+                permission_on_resource:
+                    'admin',
+
+                rules: [
+                    {
+                        type: 'alias',
+
+                        string_to_replace:
+                            'عَلَمٌ',
+
+                        alias:
+                            'عَلَمْ',
+                    },
+                ],
             }),
         );
 

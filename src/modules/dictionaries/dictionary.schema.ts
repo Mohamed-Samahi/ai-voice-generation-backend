@@ -31,3 +31,13 @@ export const createDictionarySchema =
                     .nonnegative(),
         }),
     });
+
+export const recoverDictionarySchema =
+    z.object({
+        body: z.strictObject({
+            settingsRevision:
+                z.number()
+                    .int()
+                    .nonnegative(),
+        }),
+    });

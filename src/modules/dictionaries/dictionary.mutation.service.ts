@@ -1,4 +1,8 @@
 import {
+    randomUUID,
+} from 'node:crypto';
+
+import {
     AppError,
 } from '../../shared/errors/app-error.ts';
 
@@ -13,6 +17,7 @@ import {
 
 import {
     createPronunciationDictionary,
+    dictionaryCreationDescription,
     upsertPronunciationRules,
 } from '../../shared/elevenlabs/elevenlabs.dictionary-write.ts';
 
@@ -42,6 +47,13 @@ import type {
     AliasMutation,
 } from './dictionary.plan.ts';
 
+import {
+    dictionaryMatches,
+    expectedDictionaryFingerprint,
+} from './dictionary.reconciliation.ts';
+
+const CREATION_RECOVERY_DELAY_MS = 60_000;
+
 export interface ConfirmedDictionaryUpdate {
     credentialVersion: string;
 
@@ -54,6 +66,62 @@ export interface ConfirmedDictionaryUpdate {
     corrections:
     readonly PronunciationCorrection[];
 }
+
+interface DictionaryUpdateResult {
+    dictionaryId: string;
+
+    versionId: string;
+
+    created: boolean;
+
+    inserted: number;
+
+    replaced: number;
+
+    unchanged: number;
+}
+
+interface UpdateCheckpoint {
+    ownerId: string;
+
+    dictionaryId: string;
+
+    credentialVersion: string;
+
+    expectedFingerprint: string;
+
+    inserted: number;
+
+    replaced: number;
+
+    unchanged: number;
+}
+
+/**
+ * Keep recovery information in memory for the
+ * lifetime of the confirmed correction operation.
+ *
+ * The workflow must reuse the same confirmed
+ * input object when retrying an operation.
+ *
+ * WeakMap allows discarded workflows to be
+ * garbage-collected automatically.
+ */
+const pendingUpdates = new WeakMap<
+    ConfirmedDictionaryUpdate,
+    UpdateCheckpoint
+>();
+
+const completedUpdates = new WeakMap<
+    ConfirmedDictionaryUpdate,
+    {
+        ownerId: string;
+
+        credentialVersion: string;
+
+        result: DictionaryUpdateResult;
+    }
+>();
 
 async function getActiveSettings(
     userId: string,
@@ -89,13 +157,247 @@ function canWrite(
     );
 }
 
+async function synchronizeVersion(
+    settings: Settings,
+
+    versionId: string,
+): Promise<void> {
+    if (
+        settings.dictionaryVersionId ===
+        versionId
+    ) {
+        return;
+    }
+
+    try {
+        await saveSettings({
+            ...settings,
+
+            dictionaryVersionId:
+                versionId,
+        });
+    } catch (cause) {
+        throw new AppError(
+            'DICTIONARY_WRITE_UNKNOWN',
+
+            { cause },
+        );
+    }
+}
+
+async function selectCreatedDictionary(
+    settings: Settings,
+
+    dictionary: {
+        id: string;
+
+        name: string;
+
+        versionId: string;
+
+        totalRules: number;
+
+        permission: string | null;
+    },
+
+    recovered: boolean,
+) {
+    if (!canWrite(dictionary.permission)) {
+        throw new AppError(
+            'DICTIONARY_WRITE_PERMISSION',
+        );
+    }
+
+    try {
+        const saved = await saveSettings({
+            ...settings,
+
+            dictionaryId:
+                dictionary.id,
+
+            dictionaryVersionId:
+                dictionary.versionId,
+
+            dictionaryCreationPending:
+                false,
+
+            dictionaryCreationAttempt:
+                null,
+        });
+
+        return {
+            ...dictionary,
+
+            recovered,
+
+            settingsRevision:
+                saved.revision,
+        };
+    } catch (cause) {
+        throw new AppError(
+            'DICTIONARY_WRITE_UNKNOWN',
+
+            { cause },
+        );
+    }
+}
+
 /**
- * Must be invoked inside the account lock.
+ * Recover a previously dispatched creation.
  *
- * Reserve creation before sending the request.
- * An interrupted operation therefore cannot
- * silently create a second dictionary.
+ * Never reconnect a dictionary based solely
+ * on a matching display name.
  */
+async function recoverCreation(
+    settings: Settings,
+
+    apiKey: string,
+
+    rules: readonly AliasMutation[],
+
+    available: Awaited<
+        ReturnType<typeof listDictionaries>
+    >,
+
+    signal?: AbortSignal,
+) {
+    const attempt =
+        settings.dictionaryCreationAttempt;
+
+    if (attempt) {
+        const description =
+            dictionaryCreationDescription(
+                attempt.id,
+            );
+
+        const matches = available.filter(
+            dictionary =>
+                dictionary.description ===
+                description,
+        );
+
+        if (matches.length > 1) {
+            throw new AppError(
+                'DICTIONARY_RECOVERY_CONFLICT',
+            );
+        }
+
+        if (matches.length === 1) {
+            const dictionary =
+                await getDictionaryWithRules(
+                    apiKey,
+
+                    matches[0].id,
+
+                    signal,
+                );
+
+            if (
+                dictionary.description !==
+                description
+            ) {
+                throw new AppError(
+                    'DICTIONARY_RECOVERY_CONFLICT',
+                );
+            }
+
+            const expected =
+                expectedDictionaryFingerprint(
+                    [],
+
+                    rules,
+                );
+
+            if (
+                !dictionaryMatches(
+                    dictionary.rules,
+
+                    expected,
+                )
+            ) {
+                throw new AppError(
+                    'DICTIONARY_RECOVERY_CONFLICT',
+                );
+            }
+
+            return selectCreatedDictionary(
+                settings,
+
+                {
+                    id: dictionary.id,
+
+                    name: dictionary.name,
+
+                    versionId:
+                        dictionary.versionId,
+
+                    totalRules:
+                        dictionary.rules.length,
+
+                    permission:
+                        dictionary.permission,
+                },
+
+                true,
+            );
+        }
+    }
+
+    /**
+     * Existing unmatched dictionaries require
+     * the user's explicit selection.
+     */
+    if (available.length > 0) {
+        throw new AppError(
+            'DICTIONARY_SELECTION_REQUIRED',
+        );
+    }
+
+    const startedAt =
+        attempt?.startedAt ??
+        settings.updatedAt;
+
+    const elapsed =
+        Date.now() -
+        startedAt.getTime();
+
+    if (
+        elapsed <
+        CREATION_RECOVERY_DELAY_MS
+    ) {
+        throw new AppError(
+            'DICTIONARY_CREATION_PENDING',
+
+            {
+                retryAfterMs:
+                    CREATION_RECOVERY_DELAY_MS -
+                    elapsed,
+            },
+        );
+    }
+
+    /**
+     * The provider list was checked again after
+     * the recovery delay and remains empty.
+     *
+     * Release the reservation, but require a
+     * separate fresh creation confirmation.
+     */
+    await saveSettings({
+        ...settings,
+
+        dictionaryCreationPending:
+            false,
+
+        dictionaryCreationAttempt:
+            null,
+    });
+
+    throw new AppError(
+        'DICTIONARY_CREATION_RECONFIRM',
+    );
+}
+
 async function createAndSelectDictionary(
     settings: Settings,
 
@@ -121,24 +423,42 @@ async function createAndSelectDictionary(
         signal,
     );
 
+    if (settings.dictionaryCreationPending) {
+        return recoverCreation(
+            settings,
+
+            apiKey,
+
+            rules,
+
+            available,
+
+            signal,
+        );
+    }
+
     if (available.length > 0) {
         throw new AppError(
             'DICTIONARY_SELECTION_REQUIRED',
         );
     }
 
-    if (settings.dictionaryCreationPending) {
-        throw new AppError(
-            'DICTIONARY_CREATION_PENDING',
-        );
-    }
-
     signal?.throwIfAborted();
+
+    const attempt = {
+        id: randomUUID(),
+
+        startedAt: new Date(),
+    };
 
     const reserved = await saveSettings({
         ...settings,
 
-        dictionaryCreationPending: true,
+        dictionaryCreationPending:
+            true,
+
+        dictionaryCreationAttempt:
+            attempt,
     });
 
     let created;
@@ -150,15 +470,11 @@ async function createAndSelectDictionary(
 
                 rules,
 
+                attempt.id,
+
                 signal,
             );
     } catch (error) {
-        /**
-         * Clear the reservation only for a
-         * definite provider rejection.
-         *
-         * An uncertain outcome remains protected.
-         */
         const definiteRejection =
             error instanceof AppError &&
             [
@@ -175,6 +491,9 @@ async function createAndSelectDictionary(
 
                 dictionaryCreationPending:
                     false,
+
+                dictionaryCreationAttempt:
+                    null,
             });
 
             if (
@@ -192,53 +511,79 @@ async function createAndSelectDictionary(
         throw error;
     }
 
-    if (!canWrite(created.permission)) {
-        throw new AppError(
-            'DICTIONARY_WRITE_PERMISSION',
-        );
+    /**
+     * A newly created dictionary containing
+     * corrections must be verified before TTS.
+     */
+    if (rules.length > 0) {
+        try {
+            const actual =
+                await getDictionaryWithRules(
+                    apiKey,
+
+                    created.id,
+
+                    signal,
+                );
+
+            const expected =
+                expectedDictionaryFingerprint(
+                    [],
+
+                    rules,
+                );
+
+            if (
+                actual.versionId !==
+                created.versionId ||
+
+                !dictionaryMatches(
+                    actual.rules,
+
+                    expected,
+                )
+            ) {
+                throw new AppError(
+                    'DICTIONARY_RECOVERY_CONFLICT',
+                );
+            }
+
+            if (!canWrite(actual.permission)) {
+                throw new AppError(
+                    'DICTIONARY_WRITE_PERMISSION',
+                );
+            }
+        } catch (cause) {
+            if (
+                cause instanceof AppError &&
+                (
+                    cause.code ===
+                    'DICTIONARY_RECOVERY_CONFLICT' ||
+
+                    cause.code ===
+                    'DICTIONARY_WRITE_PERMISSION'
+                )
+            ) {
+                throw cause;
+            }
+
+            throw new AppError(
+                'DICTIONARY_WRITE_UNKNOWN',
+
+                { cause },
+            );
+        }
     }
 
-    try {
-        const saved = await saveSettings({
-            ...reserved,
+    return selectCreatedDictionary(
+        reserved,
 
-            dictionaryId:
-                created.id,
+        created,
 
-            dictionaryVersionId:
-                created.versionId,
-
-            dictionaryCreationPending:
-                false,
-        });
-
-        return {
-            id: created.id,
-
-            name: created.name,
-
-            versionId: created.versionId,
-
-            totalRules: created.totalRules,
-
-            permission: created.permission,
-
-            settingsRevision:
-                saved.revision,
-        };
-    } catch (cause) {
-        throw new AppError(
-            'DICTIONARY_WRITE_UNKNOWN',
-
-            { cause },
-        );
-    }
+        false,
+    );
 }
 
-/**
- * Explicit user-confirmed creation during
- * onboarding or settings configuration.
- */
 export function createUserDictionary(
     userId: string,
 
@@ -278,21 +623,95 @@ export function createUserDictionary(
 }
 
 /**
- * Internal correction operation.
- *
- * Phase 12/13 will supply the confirmed
- * server-side correction snapshot.
- *
- * Never expose this input directly through
- * an HTTP request body.
+ * Explicit reconciliation without permission
+ * to create a new dictionary.
  */
+export function recoverUserDictionary(
+    userId: string,
+
+    expectedRevision: number,
+) {
+    return withAccountLock(
+        userId,
+
+        async () => {
+            const settings =
+                await getActiveSettings(
+                    userId,
+                );
+
+            if (
+                settings.revision !==
+                expectedRevision
+            ) {
+                throw new AppError(
+                    'SETTINGS_CONFLICT',
+                );
+            }
+
+            if (
+                !settings.dictionaryCreationPending ||
+                settings.dictionaryId
+            ) {
+                throw new AppError(
+                    'SETTINGS_CONFLICT',
+                );
+            }
+
+            const apiKey = decryptProviderKey(
+                settings,
+
+                'elevenLabsApiKey',
+            );
+
+            const available =
+                await listDictionaries(
+                    apiKey,
+                );
+
+            return recoverCreation(
+                settings,
+
+                apiKey,
+
+                [],
+
+                available,
+            );
+        },
+    );
+}
+
+function rememberCompletion(
+    input: ConfirmedDictionaryUpdate,
+
+    userId: string,
+
+    result: DictionaryUpdateResult,
+): DictionaryUpdateResult {
+    pendingUpdates.delete(input);
+
+    completedUpdates.set(input, {
+        ownerId: userId,
+
+        credentialVersion:
+            input.credentialVersion,
+
+        result: {
+            ...result,
+        },
+    });
+
+    return result;
+}
+
 export function applyConfirmedDictionaryUpdate(
     userId: string,
 
     input: ConfirmedDictionaryUpdate,
 
     signal?: AbortSignal,
-) {
+): Promise<DictionaryUpdateResult> {
     return withAccountLock(
         userId,
 
@@ -309,6 +728,36 @@ export function applyConfirmedDictionaryUpdate(
                 throw new AppError(
                     'PROVIDER_CREDENTIALS_CHANGED',
                 );
+            }
+
+            /**
+             * A later step may have failed after
+             * the dictionary was updated.
+             *
+             * Reuse the verified dictionary
+             * version without making another write.
+             */
+            const completed =
+                completedUpdates.get(input);
+
+            if (completed) {
+                if (
+                    completed.ownerId !== userId ||
+
+                    completed.credentialVersion !==
+                    settings.credentialVersion ||
+
+                    completed.result.dictionaryId !==
+                    settings.dictionaryId
+                ) {
+                    throw new AppError(
+                        'DICTIONARY_VERSION_CONFLICT',
+                    );
+                }
+
+                return {
+                    ...completed.result,
+                };
             }
 
             if (
@@ -349,22 +798,28 @@ export function applyConfirmedDictionaryUpdate(
                         signal,
                     );
 
-                return {
-                    dictionaryId:
-                        created.id,
+                return rememberCompletion(
+                    input,
 
-                    versionId:
-                        created.versionId,
+                    userId,
 
-                    created: true,
+                    {
+                        dictionaryId:
+                            created.id,
 
-                    inserted:
-                        plan.inserted,
+                        versionId:
+                            created.versionId,
 
-                    replaced: 0,
+                        created: true,
 
-                    unchanged: 0,
-                };
+                        inserted:
+                            plan.inserted,
+
+                        replaced: 0,
+
+                        unchanged: 0,
+                    },
+                );
             }
 
             if (!input.versionId) {
@@ -388,10 +843,108 @@ export function applyConfirmedDictionaryUpdate(
                     signal,
                 );
 
+            const pending =
+                pendingUpdates.get(input);
+
+            /**
+             * Reconcile an uncertain previous
+             * write before considering new work.
+             */
+            if (pending) {
+                if (
+                    pending.ownerId !== userId ||
+
+                    pending.dictionaryId !==
+                    dictionary.id ||
+
+                    pending.credentialVersion !==
+                    settings.credentialVersion
+                ) {
+                    throw new AppError(
+                        'DICTIONARY_VERSION_CONFLICT',
+                    );
+                }
+
+                if (
+                    dictionary.versionId !==
+                    input.versionId &&
+
+                    dictionaryMatches(
+                        dictionary.rules,
+
+                        pending.expectedFingerprint,
+                    )
+                ) {
+                    await synchronizeVersion(
+                        settings,
+
+                        dictionary.versionId,
+                    );
+
+                    return rememberCompletion(
+                        input,
+
+                        userId,
+
+                        {
+                            dictionaryId:
+                                dictionary.id,
+
+                            versionId:
+                                dictionary.versionId,
+
+                            created: false,
+
+                            inserted:
+                                pending.inserted,
+
+                            replaced:
+                                pending.replaced,
+
+                            unchanged:
+                                pending.unchanged,
+                        },
+                    );
+                }
+
+                if (
+                    dictionary.versionId ===
+                    input.versionId
+                ) {
+                    throw new AppError(
+                        'DICTIONARY_RECOVERY_REQUIRED',
+                    );
+                }
+
+                /**
+                 * Some rules changed, but the
+                 * complete expected state was
+                 * not observed.
+                 *
+                 * Preserve the provider state.
+                 * Require fresh confirmation.
+                 */
+                await synchronizeVersion(
+                    settings,
+
+                    dictionary.versionId,
+                );
+
+                throw new AppError(
+                    'DICTIONARY_RECOVERY_CONFLICT',
+                );
+            }
+
             if (
                 dictionary.versionId !==
                 input.versionId
             ) {
+                await synchronizeVersion(
+                    settings,
+
+                    dictionary.versionId,
+                );
+
                 throw new AppError(
                     'DICTIONARY_VERSION_CONFLICT',
                 );
@@ -404,27 +957,35 @@ export function applyConfirmedDictionaryUpdate(
                     input.corrections,
                 );
 
-            /**
-             * Identical pronunciation rules
-             * require no external mutation.
-             */
             if (!plan.mutations.length) {
-                return {
-                    dictionaryId:
-                        dictionary.id,
+                await synchronizeVersion(
+                    settings,
 
-                    versionId:
-                        dictionary.versionId,
+                    dictionary.versionId,
+                );
 
-                    created: false,
+                return rememberCompletion(
+                    input,
 
-                    inserted: 0,
+                    userId,
 
-                    replaced: 0,
+                    {
+                        dictionaryId:
+                            dictionary.id,
 
-                    unchanged:
-                        plan.unchanged,
-                };
+                        versionId:
+                            dictionary.versionId,
+
+                        created: false,
+
+                        inserted: 0,
+
+                        replaced: 0,
+
+                        unchanged:
+                            plan.unchanged,
+                    },
+                );
             }
 
             if (!canWrite(dictionary.permission)) {
@@ -435,16 +996,69 @@ export function applyConfirmedDictionaryUpdate(
 
             signal?.throwIfAborted();
 
-            const updated =
-                await upsertPronunciationRules(
-                    apiKey,
+            const checkpoint: UpdateCheckpoint = {
+                ownerId:
+                    userId,
 
+                dictionaryId:
                     dictionary.id,
 
-                    plan.mutations,
+                credentialVersion:
+                    settings.credentialVersion,
 
-                    signal,
-                );
+                expectedFingerprint:
+                    expectedDictionaryFingerprint(
+                        dictionary.rules,
+
+                        plan.mutations,
+                    ),
+
+                inserted:
+                    plan.inserted,
+
+                replaced:
+                    plan.replaced,
+
+                unchanged:
+                    plan.unchanged,
+            };
+
+            pendingUpdates.set(
+                input,
+
+                checkpoint,
+            );
+
+            let updated;
+
+            try {
+                updated =
+                    await upsertPronunciationRules(
+                        apiKey,
+
+                        dictionary.id,
+
+                        plan.mutations,
+
+                        signal,
+                    );
+            } catch (error) {
+                const definiteRejection =
+                    error instanceof AppError &&
+                    [
+                        'DICTIONARY_WRITE_REJECTED',
+                        'DICTIONARY_WRITE_PERMISSION',
+                        'PROVIDER_AUTH',
+                        'PROVIDER_REQUEST',
+                        'QUOTA',
+                    ].includes(error.code);
+
+                if (definiteRejection) {
+                    pendingUpdates.delete(input);
+                }
+
+                throw error;
+            }
 
             const expectedCount =
                 dictionary.rules.length +
@@ -462,13 +1076,24 @@ export function applyConfirmedDictionaryUpdate(
                 );
             }
 
-            try {
-                await saveSettings({
-                    ...settings,
+            /**
+             * Read-after-write verification.
+             *
+             * The provider must contain the
+             * expected version and complete
+             * dictionary contents.
+             */
+            let verified;
 
-                    dictionaryVersionId:
-                        updated.versionId,
-                });
+            try {
+                verified =
+                    await getDictionaryWithRules(
+                        apiKey,
+
+                        dictionary.id,
+
+                        signal,
+                    );
             } catch (cause) {
                 throw new AppError(
                     'DICTIONARY_WRITE_UNKNOWN',
@@ -477,24 +1102,51 @@ export function applyConfirmedDictionaryUpdate(
                 );
             }
 
-            return {
-                dictionaryId:
-                    dictionary.id,
+            if (
+                verified.versionId !==
+                updated.versionId ||
 
-                versionId:
-                    updated.versionId,
+                !dictionaryMatches(
+                    verified.rules,
 
-                created: false,
+                    checkpoint.expectedFingerprint,
+                )
+            ) {
+                throw new AppError(
+                    'DICTIONARY_RECOVERY_CONFLICT',
+                );
+            }
 
-                inserted:
-                    plan.inserted,
+            await synchronizeVersion(
+                settings,
 
-                replaced:
-                    plan.replaced,
+                verified.versionId,
+            );
 
-                unchanged:
-                    plan.unchanged,
-            };
+            return rememberCompletion(
+                input,
+
+                userId,
+
+                {
+                    dictionaryId:
+                        verified.id,
+
+                    versionId:
+                        verified.versionId,
+
+                    created: false,
+
+                    inserted:
+                        plan.inserted,
+
+                    replaced:
+                        plan.replaced,
+
+                    unchanged:
+                        plan.unchanged,
+                },
+            );
         },
     );
 }

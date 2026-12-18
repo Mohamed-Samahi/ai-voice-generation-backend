@@ -161,6 +161,10 @@ function toResponse(
         settingsRevision:
             settings.revision,
 
+        dictionaryCreationPending:
+            settings.dictionaryCreationPending ??
+            false,
+
         voiceSettings:
             settings.voiceSettings,
 
@@ -321,6 +325,8 @@ export async function updateSettings(
         next.dictionaryVersionId = null;
 
         next.dictionaryCreationPending = false;
+
+        next.dictionaryCreationAttempt = null;
     }
 
     if (input.selectedVoiceId !== undefined) {
@@ -378,6 +384,8 @@ export async function updateSettings(
 
             next.dictionaryCreationPending =
                 false;
+
+            next.dictionaryCreationAttempt = null;
         }
 
         next.dictionaryId =
