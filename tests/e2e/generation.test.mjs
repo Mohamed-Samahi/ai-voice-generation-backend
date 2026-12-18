@@ -1,0 +1,503 @@
+import {
+    describe,
+    it,
+    expect,
+    vi,
+    beforeAll,
+} from 'vitest';
+
+import {
+    execFileSync,
+} from 'node:child_process';
+
+import {
+    api,
+    BASE,
+    createSession,
+    preparedSession,
+    gemini,
+    tts,
+    dictionary,
+    audioResponse,
+    providerError,
+    parseAudio,
+    FAKE_KEY,
+} from '../helpers/app.mjs';
+
+let tone;
+
+beforeAll(() => {
+    /**
+     * Generate a real MP3 locally.
+     *
+     * No ElevenLabs requests.
+     * No external fixtures.
+     * No audio files written to disk.
+     */
+    tone = execFileSync(
+        'ffmpeg',
+        [
+            '-hide_banner',
+
+            '-loglevel', 'error',
+
+            '-f', 'lavfi',
+
+            '-i',
+            'sine=frequency=440:duration=0.3',
+
+            '-ar', '44100',
+
+            '-ac', '1',
+
+            '-c:a', 'libmp3lame',
+
+            '-b:a', '128k',
+
+            '-f', 'mp3',
+
+            'pipe:1',
+        ],
+    );
+});
+
+describe('Complete narration workflow', () => {
+    it('prepares, generates, merges, previews, approves and downloads', async () => {
+        const text =
+            'الْحَمْدُ لِلَّهِ.\nسُبْحَانَ اللَّهِ.';
+
+        const session = await createSession(text);
+
+        let requestNumber = 0;
+
+        tts.mockImplementation(async () => {
+            requestNumber++;
+
+            return audioResponse(
+                tone,
+                `request-${requestNumber}`,
+            );
+        });
+
+        // Step 1 - Prepare the script.
+        const script = await session
+            .post('/script')
+            .expect(200);
+
+        expect(script.body.generatedScript)
+            .toBe('[calm] ' + text);
+
+        expect(script.body.sentences)
+            .toHaveLength(2);
+
+        // Step 2 - Generate and merge.
+        const generated = await session
+            .post('/audio')
+            .expect(200);
+
+        expect(generated.body.status)
+            .toBe('reviewing');
+
+        expect(generated.body.hasFinalAudio)
+            .toBe(true);
+
+        expect(generated.body.completedSentences)
+            .toBe(2);
+
+        expect(gemini)
+            .toHaveBeenCalledTimes(1);
+
+        expect(tts)
+            .toHaveBeenCalledTimes(2);
+
+        expect(dictionary)
+            .toHaveBeenCalledTimes(1);
+
+        // Step 3 - Verify actual provider payload.
+        const [
+            firstBody,
+            firstOptions,
+            firstUrl,
+        ] = tts.mock.calls[0];
+
+        expect(firstBody.language_code)
+            .toBe('ar');
+
+        expect(firstBody.text)
+            .toContain('[calm]');
+
+        expect(firstBody.voice_settings)
+            .toEqual({
+                stability: 0.5,
+                similarity_boost: 0.8,
+            });
+
+        expect(firstBody.pronunciation_dictionary_locators)
+            .toEqual([
+                {
+                    pronunciation_dictionary_id:
+                        'dictionary-test',
+
+                    version_id: 'version-1',
+                },
+            ]);
+
+        expect(firstOptions.headers['xi-api-key'])
+            .toBe(FAKE_KEY);
+
+        expect(firstUrl.pathname)
+            .toBe('/v1/text-to-speech/voice-test');
+
+        expect(firstBody.previous_request_ids)
+            .toBeUndefined();
+
+        const secondBody =
+            tts.mock.calls[1][0];
+
+        expect(secondBody.previous_request_ids)
+            .toEqual(['request-1']);
+
+        // Step 4 - Prevent premature downloads.
+        const premature = await session
+            .get('/download')
+            .expect(409);
+
+        expect(premature.body.code)
+            .toBe('APPROVAL_REQUIRED');
+
+        // Step 5 - Review individual clips.
+        const clip = await session
+            .get('/audio/s0')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        expect(clip.body.equals(tone))
+            .toBe(true);
+
+        // Step 6 - Review merged audio.
+        const preview = await session
+            .get('/audio')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        expect(preview.headers['content-type'])
+            .toContain('audio/mpeg');
+
+        expect(preview.body.length)
+            .toBeGreaterThan(tone.length);
+
+        expect(preview.headers['cache-control'])
+            .toContain('no-store');
+
+        // Step 7 - Verify seeking and range requests.
+        const range = await session
+            .get('/audio')
+            .set('Range', 'bytes=0-99')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(206);
+
+        expect(range.body.length)
+            .toBe(100);
+
+        expect(
+            range.body.equals(
+                preview.body.subarray(0, 100),
+            ),
+        ).toBe(true);
+
+        expect(range.headers['content-range'])
+            .toBe(
+                `bytes 0-99/${preview.body.length}`,
+            );
+
+        await session
+            .get('/audio')
+            .set(
+                'Range',
+                'bytes=99999999-999999999',
+            )
+            .expect(416);
+
+        // Step 8 - Repeated generation must be free.
+        await session
+            .post('/audio')
+            .expect(200);
+
+        expect(tts)
+            .toHaveBeenCalledTimes(2);
+
+        // Step 9 - Approve.
+        const approval = await session
+            .post('/approve')
+            .expect(200);
+
+        expect(approval.body.status)
+            .toBe('approved');
+
+        // Step 10 - Download exactly what was approved.
+        const download = await session
+            .get('/download')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        expect(download.headers['content-disposition'])
+            .toContain('attachment');
+
+        expect(
+            download.body.equals(preview.body),
+        ).toBe(true);
+
+        // Step 11 - Approval must be idempotent.
+        await session
+            .post('/approve')
+            .expect(200);
+
+        expect(tts)
+            .toHaveBeenCalledTimes(2);
+
+        // Step 12 - Release the session.
+        await session
+            .remove()
+            .expect(204);
+
+        await session
+            .get('/audio')
+            .expect(404);
+    });
+
+    it('resumes from sentence seven without regenerating paid sentences', async () => {
+        const text = Array(8)
+            .fill('الْحَمْدُ لِلَّهِ.')
+            .join('\n');
+
+        const session = await preparedSession(text);
+
+        let calls = 0;
+
+        tts.mockImplementation(async () => {
+            calls++;
+
+            // Simulate an ambiguous timeout
+            // while generating sentence seven.
+            if (calls === 7) {
+                return providerError(
+                    504,
+                    'timeout',
+                );
+            }
+
+            return audioResponse(
+                tone,
+                `r${calls}`,
+            );
+        });
+
+        const failed = await session
+            .post('/audio')
+            .expect(504);
+
+        expect(failed.body.code)
+            .toBe('TIMEOUT');
+
+        expect(failed.body.failure.sentenceId)
+            .toBe('s6');
+
+        expect(tts)
+            .toHaveBeenCalledTimes(7);
+
+        const state = await session
+            .get()
+            .expect(200);
+
+        expect(state.body.completedSentences)
+            .toBe(6);
+
+        expect(state.body.hasFinalAudio)
+            .toBe(false);
+
+        // Completed audio must remain available.
+        const savedClip = await session
+            .get('/audio/s0')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        expect(savedClip.body.equals(tone))
+            .toBe(true);
+
+        const failureId =
+            failed.body.failure.id;
+
+        // No retry without usage confirmation.
+        await session
+            .post('/retry')
+            .send({ failureId })
+            .expect(409);
+
+        expect(tts)
+            .toHaveBeenCalledTimes(7);
+
+        // Change global settings during recovery.
+        await api
+            .patch(`${BASE}/settings`)
+            .send({
+                selectedVoiceId: 'another-voice',
+
+                voiceSettings: {
+                    stability: 0.9,
+                },
+            })
+            .expect(200);
+
+        // Explicitly resume generation.
+        const resumed = await session
+            .post('/retry')
+            .send({
+                failureId,
+                usageChecked: true,
+            })
+            .expect(200);
+
+        expect(resumed.body.status)
+            .toBe('reviewing');
+
+        expect(resumed.body.completedSentences)
+            .toBe(8);
+
+        expect(resumed.body.hasFinalAudio)
+            .toBe(true);
+
+        /**
+         * 6 successful calls
+         * 1 failed call
+         * 1 retry
+         * 1 remaining sentence
+         */
+        expect(tts)
+            .toHaveBeenCalledTimes(9);
+
+        // The retry must reuse the original voice.
+        const [
+            retryBody,
+            ,
+            retryUrl,
+        ] = tts.mock.calls[7];
+
+        expect(retryUrl.pathname)
+            .toBe('/v1/text-to-speech/voice-test');
+
+        expect(retryBody.voice_settings.stability)
+            .toBe(0.5);
+
+        expect(retryBody.previous_request_ids)
+            .toEqual([
+                'r4',
+                'r5',
+                'r6',
+            ]);
+
+        // Dictionary version must remain pinned.
+        expect(dictionary)
+            .toHaveBeenCalledTimes(1);
+
+        expect(
+            retryBody
+                .pronunciation_dictionary_locators[0]
+                .version_id,
+        ).toBe('version-1');
+
+        // A consumed retry must never execute again.
+        const duplicate = await session
+            .post('/retry')
+            .send({
+                failureId,
+                usageChecked: true,
+            })
+            .expect(409);
+
+        expect(duplicate.body.code)
+            .toBe('STALE_RETRY');
+
+        expect(tts)
+            .toHaveBeenCalledTimes(9);
+    });
+
+    it('retries a failed merge without repeating speech generation', async () => {
+        const session = await preparedSession(
+            'الْحَمْدُ لِلَّهِ.\nسُبْحَانَ اللَّهِ.',
+        );
+
+        let calls = 0;
+
+        tts.mockImplementation(async () => {
+            calls++;
+
+            return audioResponse(
+                tone,
+                `r${calls}`,
+            );
+        });
+
+        const merger = await import(
+            '../../src/modules/audio/merge-mp3.ts'
+        );
+
+        const { AppError } = await import(
+            '../../src/shared/errors/app-error.ts'
+        );
+
+        const mergeSpy = vi
+            .spyOn(merger, 'mergeMp3')
+            .mockRejectedValueOnce(
+                new AppError('MERGE_FAILED'),
+            );
+
+        const failed = await session
+            .post('/audio')
+            .expect(500);
+
+        expect(failed.body.code)
+            .toBe('MERGE_FAILED');
+
+        expect(failed.body.failure.step)
+            .toBe('audio_merging');
+
+        expect(tts)
+            .toHaveBeenCalledTimes(2);
+
+        const state = await session
+            .get()
+            .expect(200);
+
+        expect(state.body.completedSentences)
+            .toBe(2);
+
+        expect(state.body.hasFinalAudio)
+            .toBe(false);
+
+        // Restore the real FFmpeg implementation.
+        mergeSpy.mockRestore();
+
+        const recovered = await session
+            .post('/retry')
+            .send({
+                failureId:
+                    failed.body.failure.id,
+            })
+            .expect(200);
+
+        expect(recovered.body.status)
+            .toBe('reviewing');
+
+        expect(recovered.body.hasFinalAudio)
+            .toBe(true);
+
+        // No additional speech generation.
+        expect(tts)
+            .toHaveBeenCalledTimes(2);
+    });
+});

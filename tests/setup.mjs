@@ -1,0 +1,59 @@
+import { vi } from 'vitest';
+
+Object.assign(process.env, {
+    NODE_ENV: 'test',
+
+    PORT: '3000',
+
+    LOG_LEVEL: 'error',
+
+    // Replaced with a disposable database
+    // before importing the Express application.
+    MONGODB_URI:
+        'mongodb://127.0.0.1:1/disabled',
+
+    ENCRYPTION_MASTER_KEY:
+        'a'.repeat(64),
+
+    LLM_PROVIDER: 'gemini',
+
+    GEMINI_API_KEY:
+        'fake-gemini-api-key',
+
+    OPENAI_API_KEY:
+        'fake-openai-api-key',
+
+    ELEVENLABS_DICTIONARY_ID:
+        'dictionary-test',
+
+    SESSION_TTL_MINUTES: '30',
+
+    SESSION_CLEANUP_INTERVAL_SECONDS: '60',
+
+    MAX_ACTIVE_SESSIONS: '5',
+
+    MAX_SESSION_AUDIO_MB: '32',
+
+    MAX_SCRIPT_LENGTH: '10000',
+
+    FFMPEG_PATH: 'ffmpeg',
+});
+
+// Never inherit live provider credentials.
+delete process.env.ELEVENLABS_API_KEY;
+delete process.env.ELEVENLABS_LIVE_KEY;
+
+/**
+ * Fail-closed network policy.
+ *
+ * All provider requests must be explicitly simulated.
+ * Unexpected fetch requests must never reach the internet.
+ */
+vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+        throw new Error(
+            'Unexpected external request during testing',
+        );
+    }),
+);
