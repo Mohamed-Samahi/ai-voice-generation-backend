@@ -11,11 +11,6 @@ import {
     AppError,
 } from '../../shared/errors/app-error.ts';
 
-import {
-    createSessionSchema,
-    retrySchema,
-} from './session.schema.ts';
-
 import * as sessionService from './session.service.ts';
 
 import * as scriptService from '../scripts/script.service.ts';
@@ -36,6 +31,15 @@ import {
     getAuth,
     trackAuthenticatedStream
 } from '../auth/auth.middleware.ts';
+
+import {
+    createSessionSchema,
+    retrySchema,
+    confirmationSchema,
+} from './session.schema.ts';
+
+import * as generationPreviewService
+    from '../scripts/generation-preview.service.ts';
 
 export const getSessionToken = (
     req: Request,
@@ -88,16 +92,55 @@ export const deleteSession: RequestHandler = (
     res.status(204).end();
 };
 
-export const prepareScript: RequestHandler = async (
-    req,
-    res,
-) => {
-    const token = getSessionToken(req);
+export const previewGeneration: RequestHandler =
+    async (req, res) => {
+        const token = getSessionToken(req);
 
-    const result = await scriptService.prepareScript(token);
+        const result =
+            await generationPreviewService
+                .previewGeneration(
+                    token,
 
-    res.status(200).json(result);
-};
+                    req.body,
+                );
+
+        res.status(200).json(result);
+    };
+
+export const dismissGenerationPreview =
+    validateRequest(
+        confirmationSchema,
+
+        async ({ body }, req, res) => {
+            const token = getSessionToken(req);
+
+            await generationPreviewService
+                .dismissPreview(
+                    token,
+
+                    body.confirmationId,
+                );
+
+            res.status(204).end();
+        },
+    );
+
+export const prepareScript = validateRequest(
+    confirmationSchema,
+
+    async ({ body }, req, res) => {
+        const token = getSessionToken(req);
+
+        const result =
+            await scriptService.prepareScript(
+                token,
+
+                body.confirmationId,
+            );
+
+        res.status(200).json(result);
+    },
+);
 
 export const events: RequestHandler = (
     req,

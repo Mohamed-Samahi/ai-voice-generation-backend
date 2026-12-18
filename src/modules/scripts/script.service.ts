@@ -28,37 +28,65 @@ import {
     planTags,
 } from './script.ai.ts';
 
-const toResponse = (session: Session) => ({
+import {
+    confirmGeneration,
+} from './generation-preview.service.ts';
+
+const toResponse = (
+    session: Session,
+) => ({
     sessionId: session.id,
 
     status: session.status,
 
-    generatedScript: session.generatedScript,
+    generatedScript:
+        session.generatedScript,
 
-    sentences: session.sentences.map(({
-        id,
-        index,
-        originalText,
-        words,
-    }) => ({
-        id,
-        index,
-        originalText,
-        words,
-    })),
+    sentences: session.sentences.map(
+        ({
+            id,
+            index,
+            originalText,
+            words,
+        }) => ({
+            id,
+            index,
+            originalText,
+            words,
+        }),
+    ),
 });
 
-export function prepareScript(token: string) {
+export function prepareScript(
+    token: string,
+    confirmationId: string,
+) {
     return startWorkflow(
         token,
+
         async (session, signal) => {
-            // Reuse an already prepared script.
-            if (session.generatedScript !== null) {
+            const snapshot =
+                await confirmGeneration(
+                    token,
+
+                    session,
+
+                    confirmationId,
+
+                    signal,
+                );
+
+            // Repeated confirmation returns the
+            // existing prepared script.
+            if (
+                session.generatedScript !== null
+            ) {
                 return toResponse(session);
             }
 
             await runStep(
                 session,
+
                 signal,
 
                 {
@@ -71,7 +99,7 @@ export function prepareScript(token: string) {
 
                 async () => {
                     const indexed = indexScript(
-                        session.originalText,
+                        snapshot.originalText,
                     );
 
                     const settings =
@@ -79,16 +107,19 @@ export function prepareScript(token: string) {
                             token,
                         );
 
-                    const apiKey = decryptProviderKey(
-                        settings,
+                    const apiKey =
+                        decryptProviderKey(
+                            settings,
 
-                        'geminiApiKey',
-                    );
+                            'geminiApiKey',
+                        );
 
                     signal.throwIfAborted();
 
                     const plan = await planTags(
                         indexed,
+
+                        snapshot.narration,
 
                         apiKey,
 
@@ -97,15 +128,22 @@ export function prepareScript(token: string) {
 
                     signal.throwIfAborted();
 
-                    const script = renderScript(
-                        session.originalText,
-                        indexed,
-                        plan,
-                    );
+                    const generated =
+                        renderScript(
+                            snapshot.originalText,
 
-                    session.sentences = indexed;
+                            indexed,
 
-                    session.generatedScript = script;
+                            plan,
+
+                            snapshot.narration,
+                        );
+
+                    session.sentences =
+                        indexed;
+
+                    session.generatedScript =
+                        generated;
                 },
             );
 

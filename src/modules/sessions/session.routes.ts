@@ -66,6 +66,18 @@ router.delete(
 );
 
 router.post(
+    '/current/preview',
+
+    sessionController.previewGeneration,
+);
+
+router.delete(
+    '/current/preview',
+
+    sessionController.dismissGenerationPreview,
+);
+
+router.post(
     '/current/script',
 
     sessionController.prepareScript,

@@ -13,6 +13,8 @@ import {
     preparedSession,
     gemini,
     tts,
+    previewSession,
+    confirmSession,
 } from '../helpers/app.mjs';
 
 describe('Session lifecycle', () => {
@@ -51,9 +53,15 @@ describe('Session lifecycle', () => {
         expect(first.token)
             .not.toBe(second.token);
 
-        await first
-            .post('/script')
-            .expect(200);
+        const preview = await previewSession(
+            first,
+        );
+
+        await confirmSession(
+            first,
+
+            preview.confirmationId,
+        ).expect(200);
 
         const firstState = await first
             .get()
@@ -86,13 +94,21 @@ describe('Session lifecycle', () => {
     it('reuses prepared scripts without calling Gemini twice', async () => {
         const session = await createSession();
 
-        const first = await session
-            .post('/script')
-            .expect(200);
+        const preview = await previewSession(
+            session,
+        );
 
-        const second = await session
-            .post('/script')
-            .expect(200);
+        const first = await confirmSession(
+            session,
+
+            preview.confirmationId,
+        ).expect(200);
+
+        const second = await confirmSession(
+            session,
+
+            preview.confirmationId,
+        ).expect(200);
 
         expect(second.body.generatedScript)
             .toBe(first.body.generatedScript);

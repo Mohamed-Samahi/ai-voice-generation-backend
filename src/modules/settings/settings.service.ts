@@ -45,6 +45,12 @@ import type {
     UpdateSettingsInput,
 } from './settings.schema.ts';
 
+import {
+    applyTagChange,
+    BUILT_IN_TAGS,
+    STYLE_OPTIONS,
+} from '../scripts/narration.ts';
+
 /**
  * Bind each encrypted credential to:
  *
@@ -181,6 +187,21 @@ function toResponse(
         createdAt: settings.createdAt,
 
         updatedAt: settings.updatedAt,
+
+        selectedVoiceName:
+            settings.selectedVoiceName ?? null,
+
+        deliveryStyle:
+            settings.deliveryStyle ?? 'auto',
+
+        deliveryStyles:
+            STYLE_OPTIONS,
+
+        builtInTags:
+            BUILT_IN_TAGS,
+
+        personalTags:
+            settings.personalTags ?? [],
     };
 }
 
@@ -228,6 +249,19 @@ export async function updateSettings(
         },
     };
 
+    if (input.deliveryStyle !== undefined) {
+        next.deliveryStyle =
+            input.deliveryStyle;
+    }
+
+    if (input.tagChange !== undefined) {
+        next.personalTags = applyTagChange(
+            current.personalTags ?? [],
+
+            input.tagChange,
+        );
+    }
+
     /**
      * Validate every supplied key before
      * changing any database state.
@@ -272,19 +306,17 @@ export async function updateSettings(
         next.credentialVersion =
             randomUUID();
 
-        /**
-         * A replacement key might belong to
-         * another ElevenLabs account.
-         */
         next.selectedVoiceId = null;
+
+        next.selectedVoiceName = null;
 
         next.dictionaryId = null;
     }
 
-    if (
-        input.selectedVoiceId !== undefined
-    ) {
+    if (input.selectedVoiceId !== undefined) {
         const voiceId = input.selectedVoiceId;
+
+        let voiceName: string | null = null;
 
         if (voiceId !== null) {
             const key = decryptProviderKey(
@@ -292,22 +324,23 @@ export async function updateSettings(
                 'elevenLabsApiKey',
             );
 
-            const voices = await listVoices(
-                key,
-            );
+            const voices = await listVoices(key);
 
-            const exists = voices.some(
+            const selectedVoice = voices.find(
                 voice => voice.id === voiceId,
             );
 
-            if (!exists) {
+            if (!selectedVoice) {
                 throw new AppError(
                     'VOICE_NOT_FOUND',
                 );
             }
+
+            voiceName = selectedVoice.name;
         }
 
         next.selectedVoiceId = voiceId;
+        next.selectedVoiceName = voiceName;
     }
 
     if (input.dictionaryId !== undefined) {

@@ -2,6 +2,14 @@ import { AppError } from '../../shared/errors/app-error.ts';
 import type { ScriptSentence, ScriptWord } from '../sessions/session.types.ts';
 import type { TagPlan } from './script.ai.ts';
 
+import {
+    BUILT_IN_TAGS,
+} from './narration.ts';
+
+import type {
+    EffectiveNarration,
+} from './narration.ts';
+
 const sentences = new Intl.Segmenter('ar', { granularity: 'sentence' });
 const words = new Intl.Segmenter('ar', { granularity: 'word' });
 
@@ -56,44 +64,198 @@ export function indexScript(text: string): ScriptSentence[] {
     return result;
 }
 
+interface InsertedSpan {
+    start: number;
+    end: number;
+}
+
+function restoreOriginal(
+    generated: string,
+    spans: InsertedSpan[],
+): string {
+    const parts: string[] = [];
+
+    let cursor = 0;
+
+    for (const span of spans) {
+        parts.push(
+            generated.slice(
+                cursor,
+                span.start,
+            ),
+        );
+
+        cursor = span.end;
+    }
+
+    parts.push(
+        generated.slice(cursor),
+    );
+
+    return parts.join('');
+}
+
 export function renderScript(
     text: string,
     indexed: ScriptSentence[],
     plan: TagPlan,
-) {
-    const ids = new Set(indexed.flatMap(s => s.words.map(w => w.id)));
-    const tags = new Map<string, string>();
 
-    for (const { wordId, tag } of plan.placements) {
-        if (!ids.has(wordId) || tags.has(wordId)) {
-            throw new AppError('INVALID_OUTPUT');
+    narration: EffectiveNarration = {
+        deliveryStyle: 'auto',
+
+        catalog: BUILT_IN_TAGS,
+
+        requiredTagIds: [],
+    },
+): string {
+    const source = indexed.map(
+        sentence => sentence.originalText,
+    ).join('');
+
+    if (source !== text) {
+        throw new AppError(
+            'INVALID_OUTPUT',
+        );
+    }
+
+    const wordIds = new Set(
+        indexed.flatMap(
+            sentence => sentence.words.map(
+                word => word.id,
+            ),
+        ),
+    );
+
+    const catalog = new Map(
+        narration.catalog.map(
+            tag => [tag.id, tag.label],
+        ),
+    );
+
+    const placements =
+        new Map<string, string>();
+
+    const usedTagIds =
+        new Set<string>();
+
+    for (const placement of plan.placements) {
+        const { wordId, tag } = placement;
+
+        const label = catalog.get(tag);
+
+        if (
+            !wordIds.has(wordId) ||
+            placements.has(wordId) ||
+            !label
+        ) {
+            throw new AppError(
+                'INVALID_OUTPUT',
+            );
         }
-        tags.set(wordId, tag);
+
+        if (
+            wordId === 'w0' &&
+            tag === 'pause'
+        ) {
+            throw new AppError(
+                'INVALID_OUTPUT',
+            );
+        }
+
+        placements.set(
+            wordId,
+            label,
+        );
+
+        usedTagIds.add(tag);
     }
 
-    if (indexed.map(s => s.originalText).join('') !== text) {
-        throw new Error('Script segmentation changed the original text');
+    if (!placements.has('w0')) {
+        throw new AppError(
+            'INVALID_OUTPUT',
+        );
     }
 
-    // Copy untouched source slices. Never reconstruct Arabic by joining words.
+    for (const id of narration.requiredTagIds) {
+        if (!usedTagIds.has(id)) {
+            throw new AppError(
+                'TAG_REQUIRED_MISSING',
+            );
+        }
+    }
+
+    const spans: InsertedSpan[] = [];
+
+    const renderedSentences: string[] = [];
+
+    let generatedOffset = 0;
+
     for (const sentence of indexed) {
         let cursor = 0;
+
         let output = '';
 
         for (const word of sentence.words) {
-            const tag = tags.get(word.id);
-            if (!tag) continue;
-            output += sentence.originalText.slice(cursor, word.start);
-            output += '[' + tag + '] ';
+            const label = placements.get(
+                word.id,
+            );
+
+            if (!label) continue;
+
+            output += sentence.originalText.slice(
+                cursor,
+                word.start,
+            );
+
+            const insertion =
+                `[${label}] `;
+
+            const start =
+                generatedOffset +
+                output.length;
+
+            spans.push({
+                start,
+
+                end:
+                    start +
+                    insertion.length,
+            });
+
+            output += insertion;
+
             cursor = word.start;
         }
 
-        sentence.taggedText = output + sentence.originalText.slice(cursor);
+        output += sentence.originalText.slice(
+            cursor,
+        );
+
+        renderedSentences.push(output);
+
+        generatedOffset += output.length;
     }
 
-    const generated = indexed.map(s => s.taggedText).join('');
-    if (generated.replace(/\[[a-z]+\] /g, '') !== text) {
-        throw new Error('Tag rendering changed the original text');
+    const generated =
+        renderedSentences.join('');
+
+    const restored = restoreOriginal(
+        generated,
+        spans,
+    );
+
+    if (restored !== text) {
+        throw new AppError(
+            'INVALID_OUTPUT',
+        );
     }
+
+    // Commit only after every integrity and
+    // required-tag validation has passed.
+    indexed.forEach((sentence, index) => {
+        sentence.taggedText =
+            renderedSentences[index];
+    });
+
     return generated;
 }

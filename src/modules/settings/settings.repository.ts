@@ -70,6 +70,12 @@ export function defaultSettings(
 
         selectedVoiceId: null,
 
+        selectedVoiceName: null,
+
+        deliveryStyle: 'auto',
+
+        personalTags: [],
+
         dictionaryId: null,
 
         voiceSettings: {

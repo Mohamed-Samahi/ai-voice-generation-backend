@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+import {
+    deliveryStyleSchema,
+    tagChangeSchema,
+} from '../scripts/narration.ts';
+
 const apiKeySchema = z.string()
     .trim()
     .min(16)
@@ -45,6 +50,12 @@ export const updateSettingsSchema = z.object({
 
         voiceSettings:
             voiceSettingsSchema.optional(),
+
+        deliveryStyle:
+            deliveryStyleSchema.optional(),
+
+        tagChange:
+            tagChangeSchema.optional(),
     }).refine(
         value => Object.keys(value).length > 0,
     ),

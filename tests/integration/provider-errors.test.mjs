@@ -11,6 +11,8 @@ import {
     geminiResponse,
     providerError,
     tts,
+    previewSession,
+    confirmSession,
 } from '../helpers/app.mjs';
 
 describe('Provider failure handling', () => {
@@ -183,9 +185,15 @@ describe('Provider failure handling', () => {
             ]),
         );
 
-        const response = await session
-            .post('/script')
-            .expect(502);
+        const preview = await previewSession(
+            session,
+        );
+
+        const response = await confirmSession(
+            session,
+
+            preview.confirmationId,
+        ).expect(502);
 
         expect(response.body.code)
             .toBe('INVALID_OUTPUT');

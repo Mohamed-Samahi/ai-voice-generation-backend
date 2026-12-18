@@ -161,7 +161,8 @@ describe('Provider account isolation', () => {
         );
 
         const response = await session
-            .post('/script')
+            .post('/preview')
+            .send({})
             .expect(409);
 
         expect(response.body.code)

@@ -57,9 +57,16 @@ describe('Arabic script integrity', () => {
 
         const generated = renderScript(
             text,
+
             indexed,
+
             {
                 placements: [
+                    {
+                        wordId: 'w0',
+                        tag: 'calm',
+                    },
+
                     {
                         wordId: 'w1',
                         tag: 'serious',
@@ -69,7 +76,7 @@ describe('Arabic script integrity', () => {
         );
 
         expect(generated).toBe(
-            'عَلَمٌ [serious] عَلَمٌ عَلَمٌ.',
+            '[calm] عَلَمٌ [serious] عَلَمٌ عَلَمٌ.',
         );
     });
 

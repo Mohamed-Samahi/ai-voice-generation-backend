@@ -15,15 +15,9 @@ import {
     findUserById,
 } from '../users/user.repository.ts';
 
-/**
- * Resolve current owner credentials without
- * retaining decrypted keys inside the workflow.
- *
- * Credential changes invalidate further paid
- * operations for an existing recording.
- */
 export async function getGenerationSettings(
     token: string,
+    expectedRevision?: number,
 ) {
     const session = getSession(token);
 
@@ -34,7 +28,6 @@ export async function getGenerationSettings(
     const [user, settings] =
         await Promise.all([
             findUserById(userId),
-
             findSettings(userId),
         ]);
 
@@ -44,9 +37,18 @@ export async function getGenerationSettings(
         );
     }
 
-    // Ensure that deletion did not release
-    // the session during database access.
+    // Ensure the session still exists after
+    // asynchronous database operations.
     getSession(token);
+
+    if (
+        expectedRevision !== undefined &&
+        settings.revision !== expectedRevision
+    ) {
+        throw new AppError(
+            'PREVIEW_STALE',
+        );
+    }
 
     if (
         session.credentialVersion &&
@@ -72,15 +74,13 @@ export async function getGenerationSettings(
 
     if (
         !settings.selectedVoiceId &&
+        !session.confirmedGeneration &&
         !session.speechConfig
     ) {
         throw new AppError(
             'VOICE_NOT_SELECTED',
         );
     }
-
-    session.credentialVersion ??=
-        settings.credentialVersion;
 
     return settings;
 }

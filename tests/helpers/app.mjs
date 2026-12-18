@@ -541,12 +541,35 @@ export async function createSession(
                 .set('X-Session-Token', token);
         },
 
-        remove() {
+        remove(path = '') {
             return client
-                .delete(CURRENT)
+                .delete(CURRENT + path)
                 .set('X-Session-Token', token);
         },
     };
+}
+
+export async function previewSession(
+    session,
+    selection = {},
+) {
+    const response = await session
+        .post('/preview')
+        .send(selection)
+        .expect(200);
+
+    return response.body;
+}
+
+export function confirmSession(
+    session,
+    confirmationId,
+) {
+    return session
+        .post('/script')
+        .send({
+            confirmationId,
+        });
 }
 
 /**
@@ -561,9 +584,15 @@ export async function preparedSession(
         client,
     );
 
-    await session
-        .post('/script')
-        .expect(200);
+    const preview = await previewSession(
+        session,
+    );
+
+    await confirmSession(
+        session,
+
+        preview.confirmationId,
+    ).expect(200);
 
     return session;
 }

@@ -22,6 +22,9 @@ import {
     providerError,
     parseAudio,
     FAKE_KEY,
+    previewSession,
+    confirmSession,
+    geminiResponse,
 } from '../helpers/app.mjs';
 
 let tone;
@@ -80,9 +83,14 @@ describe('Complete narration workflow', () => {
         });
 
         // Step 1 - Prepare the script.
-        const script = await session
-            .post('/script')
-            .expect(200);
+        const previewSummary =
+            await previewSession(session);
+
+        const script = await confirmSession(
+            session,
+
+            previewSummary.confirmationId,
+        ).expect(200);
 
         expect(script.body.generatedScript)
             .toBe('[calm] ' + text);
@@ -499,5 +507,219 @@ describe('Complete narration workflow', () => {
         // No additional speech generation.
         expect(tts)
             .toHaveBeenCalledTimes(2);
+    });
+
+    it('preserves completed audio, confirmed tags and voice after settings change during recovery', async () => {
+        const created = await api
+            .patch(`${BASE}/settings`)
+            .send({
+                tagChange: {
+                    action: 'add',
+
+                    label: 'deeply emotional',
+
+                    requiredByDefault: true,
+                },
+            })
+            .expect(200);
+
+        const tag = created.body.personalTags[0];
+
+        const text =
+            'الْحَمْدُ لِلَّهِ.\nسُبْحَانَ اللَّهِ.';
+
+        const session = await createSession(
+            text,
+        );
+
+        const preview = await previewSession(
+            session,
+
+            {
+                deliveryStyle: 'emotional',
+            },
+        );
+
+        gemini.mockImplementationOnce(
+            async () => geminiResponse([
+                {
+                    wordId: 'w0',
+
+                    tag: 'solemn',
+                },
+
+                {
+                    wordId: 'w2',
+
+                    tag: tag.id,
+                },
+            ]),
+        );
+
+        const prepared = await confirmSession(
+            session,
+
+            preview.confirmationId,
+        ).expect(200);
+
+        expect(prepared.body.generatedScript)
+            .toContain('[deeply emotional]');
+
+        // Change the voice before the first TTS
+        // request to verify confirmation locking.
+        await api
+            .patch(`${BASE}/settings`)
+            .send({
+                selectedVoiceId:
+                    'another-voice',
+
+                voiceSettings: {
+                    stability: 0.9,
+
+                    similarity_boost: 0.4,
+                },
+            })
+            .expect(200);
+
+        tts.mockImplementationOnce(
+            async () => audioResponse(
+                tone,
+
+                'first-sentence',
+            ),
+        );
+
+        tts.mockImplementationOnce(
+            async () => providerError(
+                504,
+
+                'timeout',
+            ),
+        );
+
+        const failed = await session
+            .post('/audio')
+            .expect(504);
+
+        expect(tts)
+            .toHaveBeenCalledTimes(2);
+
+        expect(tts.mock.calls[0][2].pathname)
+            .toContain('/voice-test');
+
+        expect(tts.mock.calls[0][0].voice_settings)
+            .toEqual({
+                stability: 0.5,
+
+                similarity_boost: 0.8,
+            });
+
+        const firstClip = await session
+            .get('/audio/s0')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        expect(firstClip.body.equals(tone))
+            .toBe(true);
+
+        const failedSpeech =
+            tts.mock.calls[1][0];
+
+        expect(failedSpeech.text)
+            .toContain('[deeply emotional]');
+
+        await api
+            .patch(`${BASE}/settings`)
+            .send({
+                tagChange: {
+                    action: 'update',
+
+                    id: tag.id,
+
+                    label: 'heartfelt',
+                },
+            })
+            .expect(200);
+
+        tts.mockImplementationOnce(
+            async () => audioResponse(
+                tone,
+
+                'second-sentence-retry',
+            ),
+        );
+
+        const recovered = await session
+            .post('/retry')
+            .send({
+                failureId:
+                    failed.body.failure.id,
+
+                usageChecked: true,
+            })
+            .expect(200);
+
+        expect(recovered.body.status)
+            .toBe('reviewing');
+
+        expect(tts)
+            .toHaveBeenCalledTimes(3);
+
+        expect(gemini)
+            .toHaveBeenCalledTimes(1);
+
+        const retriedSpeech =
+            tts.mock.calls[2][0];
+
+        expect(retriedSpeech.text)
+            .toBe(failedSpeech.text);
+
+        expect(retriedSpeech.text)
+            .toContain('[deeply emotional]');
+
+        expect(retriedSpeech.text)
+            .not.toContain('[heartfelt]');
+
+        expect(tts.mock.calls[2][2].pathname)
+            .toContain('/voice-test');
+
+        expect(retriedSpeech.voice_settings)
+            .toEqual({
+                stability: 0.5,
+
+                similarity_boost: 0.8,
+            });
+
+        expect(
+            retriedSpeech
+                .pronunciation_dictionary_locators,
+        ).toEqual(
+            failedSpeech
+                .pronunciation_dictionary_locators,
+        );
+
+        const preservedClip = await session
+            .get('/audio/s0')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        expect(
+            preservedClip.body.equals(
+                firstClip.body,
+            ),
+        ).toBe(true);
+
+        const firstSentenceRequests =
+            tts.mock.calls.filter(
+                ([body]) =>
+                    body.text.includes(
+                        'الْحَمْدُ',
+                    ),
+            );
+
+        expect(firstSentenceRequests)
+            .toHaveLength(1);
     });
 });

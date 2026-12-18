@@ -82,6 +82,10 @@ describe('Workflow ownership', () => {
             ['post', '/approve'],
 
             ['get', '/download'],
+
+            ['post', '/preview'],
+
+            ['delete', '/preview'],
         ];
 
         for (const [method, path] of routes) {

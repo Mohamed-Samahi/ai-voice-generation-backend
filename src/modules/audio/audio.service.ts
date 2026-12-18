@@ -25,10 +25,6 @@ import {
     getGenerationSettings,
 } from '../settings/generation-settings.ts';
 
-import type {
-    Settings,
-} from '../settings/settings.types.ts';
-
 import {
     getSession,
     getRemainingAudioBytes,
@@ -88,8 +84,6 @@ export async function getAvailableDictionaries(
 async function resolveSpeechConfig(
     session: Session,
 
-    settings: Settings,
-
     apiKey: string,
 
     signal: AbortSignal,
@@ -98,18 +92,21 @@ async function resolveSpeechConfig(
         return session.speechConfig;
     }
 
-    if (!settings.selectedVoiceId) {
+    const snapshot =
+        session.confirmedGeneration;
+
+    if (!snapshot) {
         throw new AppError(
-            'VOICE_NOT_SELECTED',
+            'PREVIEW_STALE',
         );
     }
 
     const dictionary =
-        settings.dictionaryId
+        snapshot.dictionaryId
             ? await getDictionary(
                 apiKey,
 
-                settings.dictionaryId,
+                snapshot.dictionaryId,
 
                 signal,
             )
@@ -119,13 +116,13 @@ async function resolveSpeechConfig(
 
     const config: SpeechConfig = {
         voiceId:
-            settings.selectedVoiceId,
+            snapshot.voice.id,
 
         stability:
-            settings.voiceSettings.stability,
+            snapshot.voice.settings.stability,
 
         similarityBoost:
-            settings.voiceSettings
+            snapshot.voice.settings
                 .similarity_boost,
 
         dictionaryId:
@@ -171,8 +168,6 @@ export function generateAudio(
             const config =
                 await resolveSpeechConfig(
                     session,
-
-                    settings,
 
                     apiKey,
 

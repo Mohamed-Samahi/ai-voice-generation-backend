@@ -7,6 +7,10 @@ import type {
     SpeechConfig,
 } from '../../shared/elevenlabs/elevenlabs.tts.ts';
 
+import type {
+    GenerationSnapshot,
+} from '../scripts/generation.types.ts';
+
 export type SessionStatus =
     | 'idle'
     | 'processing'
@@ -99,6 +103,10 @@ export interface Session {
     progress: Progress;
 
     credentialVersion?: string;
+
+    pendingGeneration?: GenerationSnapshot;
+
+    confirmedGeneration?: GenerationSnapshot;
 
     createdAt: Date;
     lastActivityAt: Date;

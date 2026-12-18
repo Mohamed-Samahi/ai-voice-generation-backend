@@ -2,6 +2,12 @@ import type {
     EncryptedValue,
 } from '../../shared/security/encryption.ts';
 
+import type {
+    DeliveryStyle,
+    NarrationTag,
+    PersonalTag,
+} from '../scripts/narration.ts';
+
 export interface VoiceSettings {
     stability: number;
 
@@ -38,6 +44,12 @@ export interface Settings {
 
     voiceSettings: VoiceSettings;
 
+    selectedVoiceName?: string | null;
+
+    deliveryStyle?: DeliveryStyle;
+
+    personalTags?: PersonalTag[];
+
     /**
      * Changes whenever provider credentials change.
      * Prevents mixing provider accounts within workflows.
@@ -64,6 +76,19 @@ export interface SettingsResponse {
     dictionaryId: string | null;
 
     voiceSettings: VoiceSettings;
+
+    selectedVoiceName: string | null;
+
+    deliveryStyle: DeliveryStyle;
+
+    deliveryStyles: {
+        id: DeliveryStyle;
+        label: string;
+    }[];
+
+    builtInTags: NarrationTag[];
+
+    personalTags: PersonalTag[];
 
     onboarding: {
         geminiConfigured: boolean;
