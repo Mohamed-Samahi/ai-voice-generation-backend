@@ -475,6 +475,71 @@ const catalog = {
         'stop',
         'بدأ توليد هذا التسجيل بالفعل. ابدأ جلسة جديدة لتغيير إعدادات الإلقاء.',
     ],
+    DICTIONARY_ALREADY_SELECTED: [
+        409,
+        'stop',
+        'لديك قاموس نطق محدد بالفعل.',
+    ],
+
+    DICTIONARY_SELECTION_REQUIRED: [
+        409,
+        'fix',
+        'لديك قواميس نطق متاحة. اختر أحدها من الإعدادات.',
+    ],
+
+    DICTIONARY_WRITE_PERMISSION: [
+        403,
+        'fix',
+        'لا تتوفر صلاحية تعديل قاموس النطق. تحقّق من صلاحيات القاموس ومفتاح ElevenLabs.',
+    ],
+
+    DICTIONARY_VERSION_CONFLICT: [
+        409,
+        'fix',
+        'تغيّر إصدار قاموس النطق. حدّث بيانات القاموس قبل المتابعة.',
+    ],
+
+    DICTIONARY_RULE_INVALID: [
+        422,
+        'stop',
+        'قاعدة النطق غير صالحة. لم يتم تعديل القاموس.',
+    ],
+
+    DICTIONARY_RULE_CONFLICT: [
+        409,
+        'fix',
+        'توجد قواعد نطق متعارضة للكلمة نفسها. لم يتم تعديل القاموس.',
+    ],
+
+    DICTIONARY_FIRST_RULE_REQUIRED: [
+        409,
+        'fix',
+        'تعذّر إنشاء قاموس فارغ. يمكنك متابعة التوليد وسيُنشأ القاموس عند تأكيد أول تصحيح للنطق.',
+    ],
+
+    DICTIONARY_WRITE_REJECTED: [
+        422,
+        'fix',
+        'رفضت خدمة الصوت تعديل قاموس النطق. راجع بيانات القاموس وصلاحياته.',
+    ],
+
+    DICTIONARY_WRITE_UNKNOWN: [
+        502,
+        'review',
+        'تعذّر تأكيد نتيجة تعديل القاموس. يجب مراجعة حالته قبل إعادة المحاولة.',
+    ],
+
+    DICTIONARY_CREATION_PENDING: [
+        409,
+        'review',
+        'توجد محاولة سابقة لإنشاء القاموس لم يتم تأكيد نتيجتها. حدّث قائمة القواميس قبل المتابعة.',
+    ],
+
+    DICTIONARY_CREATION_CONFIRMATION: [
+        409,
+        'stop',
+        'يجب تأكيد إنشاء قاموس النطق أولًا.',
+    ],
 } as const;
 
 export type ErrorCode = keyof typeof catalog;

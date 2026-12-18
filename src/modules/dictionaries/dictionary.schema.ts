@@ -17,3 +17,17 @@ export const getDictionaryEntriesSchema =
                 .optional(),
         }),
     });
+
+export const createDictionarySchema =
+    z.object({
+        body: z.strictObject({
+            confirmation: z.literal(
+                'CREATE_DICTIONARY',
+            ),
+
+            settingsRevision:
+                z.number()
+                    .int()
+                    .nonnegative(),
+        }),
+    });

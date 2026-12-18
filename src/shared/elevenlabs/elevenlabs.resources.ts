@@ -32,6 +32,9 @@ const dictionarySchema = z.object({
     name: z.string(),
 
     latest_version_id: z.string().min(1),
+
+    latest_version_rules_num:
+        z.number().int().nonnegative().optional(),
 });
 
 const dictionariesResponseSchema = z.object({
@@ -54,6 +57,7 @@ export interface PronunciationDictionary {
     id: string;
     name: string;
     versionId: string;
+    totalRules?: number;
 }
 
 /**
@@ -214,9 +218,21 @@ export async function getDictionary(
 
         name: dictionary.name,
 
-        versionId: dictionary.latest_version_id,
+        versionId:
+            dictionary.latest_version_id,
+
+        totalRules:
+            dictionary.latest_version_rules_num,
     };
 }
+
+const ruleOptions = {
+    case_sensitive:
+        z.boolean().optional(),
+
+    word_boundaries:
+        z.boolean().optional(),
+};
 
 const dictionaryRuleSchema =
     z.discriminatedUnion('type', [
@@ -228,6 +244,8 @@ const dictionaryRuleSchema =
 
             alias:
                 z.string().min(1),
+
+            ...ruleOptions,
         }),
 
         z.object({
@@ -241,6 +259,8 @@ const dictionaryRuleSchema =
 
             phoneme:
                 z.string().min(1),
+
+            ...ruleOptions,
         }),
     ]);
 
@@ -268,23 +288,31 @@ export type DictionaryPermission =
     | 'viewer'
     | null;
 
+interface DictionaryRuleOptions {
+    caseSensitive?: boolean;
+
+    wordBoundaries?: boolean;
+}
+
 export type DictionaryRule =
-    | {
-        type: 'alias';
+    DictionaryRuleOptions & (
+        | {
+            type: 'alias';
 
-        text: string;
+            text: string;
 
-        alias: string;
-    }
-    | {
-        type: 'phoneme';
+            alias: string;
+        }
+        | {
+            type: 'phoneme';
 
-        text: string;
+            text: string;
 
-        alphabet: string;
+            alphabet: string;
 
-        phoneme: string;
-    };
+            phoneme: string;
+        }
+    );
 
 export interface DictionaryDetails
     extends PronunciationDictionary {
@@ -331,6 +359,20 @@ export async function getDictionaryWithRules(
 
     const rules: DictionaryRule[] =
         dictionary.rules.map(rule => {
+            const options = {
+                ...(rule.case_sensitive !==
+                    undefined && {
+                    caseSensitive:
+                        rule.case_sensitive,
+                }),
+
+                ...(rule.word_boundaries !==
+                    undefined && {
+                    wordBoundaries:
+                        rule.word_boundaries,
+                }),
+            };
+
             if (rule.type === 'alias') {
                 return {
                     type: 'alias',
@@ -340,6 +382,8 @@ export async function getDictionaryWithRules(
 
                     alias:
                         rule.alias,
+
+                    ...options,
                 };
             }
 
@@ -354,6 +398,8 @@ export async function getDictionaryWithRules(
 
                 phoneme:
                     rule.phoneme,
+
+                ...options,
             };
         });
 

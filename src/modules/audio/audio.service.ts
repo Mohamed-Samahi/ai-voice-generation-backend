@@ -114,6 +114,11 @@ async function resolveSpeechConfig(
 
     signal.throwIfAborted();
 
+    const activeDictionary =
+        dictionary?.totalRules === 0
+            ? null
+            : dictionary;
+
     const config: SpeechConfig = {
         voiceId:
             snapshot.voice.id,
@@ -126,10 +131,10 @@ async function resolveSpeechConfig(
                 .similarity_boost,
 
         dictionaryId:
-            dictionary?.id ?? null,
+            activeDictionary?.id ?? null,
 
         dictionaryVersionId:
-            dictionary?.versionId ?? null,
+            activeDictionary?.versionId ?? null,
     };
 
     session.speechConfig =

@@ -148,6 +148,10 @@ export const tts = vi.fn();
 
 export const dictionary = vi.fn();
 
+export const dictionaryCreate = vi.fn();
+
+export const dictionaryWrite = vi.fn();
+
 /**
  * Simulate Gemini's structured response.
  */
@@ -278,11 +282,48 @@ async function providerRouter(
 
     if (
         url.hostname === 'api.elevenlabs.io' &&
+        url.pathname ===
+        '/v1/pronunciation-dictionaries/add-from-rules' &&
+        options.method === 'POST'
+    ) {
+        return dictionaryCreate(
+            body,
+
+            options,
+
+            url,
+        );
+    }
+
+    if (
+        url.hostname === 'api.elevenlabs.io' &&
         url.pathname.startsWith(
             '/v1/pronunciation-dictionaries/',
-        )
+        ) &&
+        url.pathname.endsWith('/add-rules') &&
+        options.method === 'POST'
     ) {
-        return dictionary(url, options);
+        return dictionaryWrite(
+            body,
+
+            options,
+
+            url,
+        );
+    }
+
+    if (
+        url.hostname === 'api.elevenlabs.io' &&
+        url.pathname.startsWith(
+            '/v1/pronunciation-dictionaries/',
+        ) &&
+        options.method === 'GET'
+    ) {
+        return dictionary(
+            url,
+
+            options,
+        );
     }
 
     if (
@@ -406,6 +447,26 @@ beforeEach(async () => {
     tts.mockReset();
 
     dictionary.mockReset();
+
+    dictionaryCreate.mockReset();
+
+    dictionaryWrite.mockReset();
+
+    dictionaryCreate.mockImplementation(
+        async () => {
+            throw new Error(
+                'Unexpected dictionary creation request',
+            );
+        },
+    );
+
+    dictionaryWrite.mockImplementation(
+        async () => {
+            throw new Error(
+                'Unexpected dictionary mutation request',
+            );
+        },
+    );
 
     gemini.mockImplementation(
         async () => geminiResponse(),

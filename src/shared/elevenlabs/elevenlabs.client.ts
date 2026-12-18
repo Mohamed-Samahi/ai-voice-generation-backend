@@ -16,6 +16,8 @@ interface RequestOptions {
     signal?: AbortSignal;
 
     body?: unknown;
+
+    dictionaryWrite?: boolean;
 }
 
 const providerErrorSchema = z.object({
@@ -162,10 +164,19 @@ async function normalizeProviderError(
  */
 export async function elevenLabsRequest<T>(
     path: string,
+
     options: RequestOptions,
+
     consume: (response: Response) => Promise<T>,
 ): Promise<T> {
-    const generation = options.body !== undefined;
+    const hasBody =
+        options.body !== undefined;
+
+    const dictionaryWrite =
+        options.dictionaryWrite === true;
+
+    const generation =
+        hasBody && !dictionaryWrite;
 
     const timeout = AbortSignal.timeout(
         generation
@@ -180,51 +191,122 @@ export async function elevenLabsRequest<T>(
         ])
         : timeout;
 
+    let dispatched = false;
+
     try {
         signal.throwIfAborted();
 
+        const body = hasBody
+            ? JSON.stringify(options.body)
+            : undefined;
+
+        dispatched = true;
+
         const response = await fetch(
             BASE_URL + path,
+
             {
-                method: generation ? 'POST' : 'GET',
+                method: hasBody
+                    ? 'POST'
+                    : 'GET',
 
                 signal,
 
                 redirect: 'error',
 
                 headers: {
-                    'xi-api-key': options.apiKey,
+                    'xi-api-key':
+                        options.apiKey,
 
                     Accept: generation
                         ? 'audio/mpeg'
                         : 'application/json',
 
-                    ...(generation && {
-                        'Content-Type': 'application/json',
+                    ...(hasBody && {
+                        'Content-Type':
+                            'application/json',
                     }),
                 },
 
-                body: generation
-                    ? JSON.stringify(options.body)
-                    : undefined,
+                body,
             },
         );
 
         if (!response.ok) {
-            throw await normalizeProviderError(
-                response,
-                generation,
-            );
+            if (dictionaryWrite) {
+                if (
+                    response.status >= 500 ||
+                    response.status === 408
+                ) {
+                    throw new AppError(
+                        'DICTIONARY_WRITE_UNKNOWN',
+                    );
+                }
+
+                if (response.status === 422) {
+                    throw new AppError(
+                        'DICTIONARY_WRITE_REJECTED',
+                    );
+                }
+            }
+
+            const error =
+                await normalizeProviderError(
+                    response,
+
+                    generation,
+                );
+
+            if (
+                dictionaryWrite &&
+                error.code === 'VOICE_PERMISSION'
+            ) {
+                throw new AppError(
+                    'DICTIONARY_WRITE_PERMISSION',
+                );
+            }
+
+            throw error;
         }
 
-        const result = await consume(response);
+        const result = await consume(
+            response,
+        );
 
         signal.throwIfAborted();
 
         return result;
     } catch (error) {
+        /**
+         * Once a mutation has been dispatched,
+         * transport failures and malformed success
+         * responses have an uncertain outcome.
+         */
+        if (
+            dictionaryWrite &&
+            dispatched
+        ) {
+            if (error instanceof AppError) {
+                if (
+                    error.recovery === 'auto'
+                ) {
+                    throw new AppError(
+                        'DICTIONARY_WRITE_UNKNOWN',
+                    );
+                }
+
+                throw error;
+            }
+
+            throw new AppError(
+                'DICTIONARY_WRITE_UNKNOWN',
+            );
+        }
+
         if (options.signal?.aborted) {
-            throw new AppError('SESSION_CLOSED');
+            throw new AppError(
+                'SESSION_CLOSED',
+            );
         }
 
         if (timeout.aborted) {
@@ -243,9 +325,12 @@ export async function elevenLabsRequest<T>(
             error instanceof TypeError &&
             error.cause instanceof Error &&
             'code' in error.cause &&
-            error.cause.code === 'UND_ERR_CONNECT_TIMEOUT'
+            error.cause.code ===
+            'UND_ERR_CONNECT_TIMEOUT'
         ) {
-            throw new AppError('CONNECT_TIMEOUT');
+            throw new AppError(
+                'CONNECT_TIMEOUT',
+            );
         }
 
         if (

@@ -8,11 +8,16 @@ import {
 
 import {
     getDictionaryEntriesSchema,
+    createDictionarySchema,
 } from './dictionary.schema.ts';
 
 import {
     getSelectedDictionary,
 } from './dictionary.service.ts';
+
+import {
+    createUserDictionary,
+} from './dictionary.mutation.service.ts';
 
 export const getDictionaryEntries =
     validateRequest(
@@ -29,5 +34,28 @@ export const getDictionaryEntries =
                 );
 
             res.status(200).json(result);
+        },
+    );
+
+export const createDictionary =
+    validateRequest(
+        createDictionarySchema,
+
+        async ({ body }, req, res) => {
+            const { user } = getAuth(req);
+
+            const dictionary =
+                await createUserDictionary(
+                    user._id,
+
+                    body.settingsRevision,
+                );
+
+            res.status(201).json({
+                message:
+                    'تم إنشاء قاموس النطق واختياره بنجاح.',
+
+                dictionary,
+            });
         },
     );

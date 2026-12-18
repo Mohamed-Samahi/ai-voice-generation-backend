@@ -42,6 +42,10 @@ export interface Settings {
 
     dictionaryId: string | null;
 
+    dictionaryVersionId?: string | null;
+
+    dictionaryCreationPending?: boolean;
+
     voiceSettings: VoiceSettings;
 
     selectedVoiceName?: string | null;
@@ -74,6 +78,10 @@ export interface SettingsResponse {
     selectedVoiceId: string | null;
 
     dictionaryId: string | null;
+
+    dictionaryVersionId: string | null;
+
+    settingsRevision: number;
 
     voiceSettings: VoiceSettings;
 

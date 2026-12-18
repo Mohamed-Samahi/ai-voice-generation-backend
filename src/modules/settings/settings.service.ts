@@ -155,6 +155,12 @@ function toResponse(
         dictionaryId:
             settings.dictionaryId,
 
+        dictionaryVersionId:
+            settings.dictionaryVersionId ?? null,
+
+        settingsRevision:
+            settings.revision,
+
         voiceSettings:
             settings.voiceSettings,
 
@@ -311,6 +317,10 @@ export async function updateSettings(
         next.selectedVoiceName = null;
 
         next.dictionaryId = null;
+
+        next.dictionaryVersionId = null;
+
+        next.dictionaryCreationPending = false;
     }
 
     if (input.selectedVoiceId !== undefined) {
@@ -347,20 +357,34 @@ export async function updateSettings(
         const dictionaryId =
             input.dictionaryId;
 
+        let versionId: string | null = null;
+
         if (dictionaryId !== null) {
             const key = decryptProviderKey(
                 next,
+
                 'elevenLabsApiKey',
             );
 
-            await getDictionary(
-                key,
+            const dictionary =
+                await getDictionary(
+                    key,
 
-                dictionaryId,
-            );
+                    dictionaryId,
+                );
+
+            versionId =
+                dictionary.versionId;
+
+            next.dictionaryCreationPending =
+                false;
         }
 
-        next.dictionaryId = dictionaryId;
+        next.dictionaryId =
+            dictionaryId;
+
+        next.dictionaryVersionId =
+            versionId;
     }
 
     /**
