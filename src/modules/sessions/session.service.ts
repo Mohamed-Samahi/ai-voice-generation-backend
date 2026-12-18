@@ -43,9 +43,14 @@ const toSessionResponse = (
 
 export const createSession = (
     input: CreateSessionInput,
+
+    ownerId: string,
 ): CreateSessionResponse => {
     const { session, token } =
-        sessionStore.createSession(input.text);
+        sessionStore.createSession(
+            input.text,
+            ownerId,
+        );
 
     return {
         ...toSessionResponse(session, false),

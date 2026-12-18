@@ -3,6 +3,43 @@ import { z } from 'zod';
 const envSchema = z.object({
     NODE_ENV: z.enum(['development', 'production', 'test']),
 
+    GOOGLE_CLIENT_ID: z.string()
+        .trim()
+        .endsWith('.apps.googleusercontent.com'),
+
+    FRONTEND_ORIGIN: z.string()
+        .url()
+        .refine(value => {
+            try {
+                const url = new URL(value);
+
+                return (
+                    ['http:', 'https:'].includes(url.protocol) &&
+                    url.origin === value
+                );
+            } catch {
+                return false;
+            }
+        }, 'Expected an exact HTTP or HTTPS origin'),
+
+    AUTH_SESSION_DAYS: z.coerce.number()
+        .int()
+        .min(1)
+        .max(30)
+        .default(7),
+
+    LOGIN_REQUESTS_PER_MINUTE: z.coerce.number()
+        .int()
+        .min(1)
+        .max(1000)
+        .default(30),
+
+    WORKFLOW_REQUESTS_PER_MINUTE: z.coerce.number()
+        .int()
+        .min(1)
+        .max(1000)
+        .default(20),
+
     LLM_PROVIDER: z.enum(['gemini', 'openai'])
         .default('gemini'),
 
@@ -80,6 +117,15 @@ if (!result.success) {
 }
 
 export const env = Object.freeze(result.data);
+
+if (
+    env.NODE_ENV === 'production' &&
+    !env.FRONTEND_ORIGIN.startsWith('https://')
+) {
+    throw new Error(
+        'Production frontend must use HTTPS',
+    );
+}
 
 const provider = env.LLM_PROVIDER;
 

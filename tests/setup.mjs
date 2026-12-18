@@ -37,6 +37,18 @@ Object.assign(process.env, {
     MAX_SCRIPT_LENGTH: '10000',
 
     FFMPEG_PATH: 'ffmpeg',
+
+    GOOGLE_CLIENT_ID:
+        '123456789-test.apps.googleusercontent.com',
+
+    FRONTEND_ORIGIN:
+        'http://localhost:3001',
+
+    AUTH_SESSION_DAYS: '7',
+
+    LOGIN_REQUESTS_PER_MINUTE: '100',
+
+    WORKFLOW_REQUESTS_PER_MINUTE: '20',
 });
 
 // Never inherit live provider credentials.

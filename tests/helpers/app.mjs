@@ -12,6 +12,110 @@ import {
     MongoMemoryServer,
 } from 'mongodb-memory-server-core';
 
+import {
+    generateKeyPair,
+    SignJWT,
+} from 'jose';
+
+import {
+    randomUUID,
+} from 'node:crypto';
+
+/**
+ * Replace Google's remote signing-key lookup
+ * with a local RSA public key.
+ *
+ * Signature verification itself remains real.
+ */
+vi.mock('jose', async importOriginal => {
+    const original = await importOriginal();
+
+    return {
+        ...original,
+
+        createRemoteJWKSet: () =>
+            async () => signingKeys.publicKey,
+    };
+});
+
+const signingKeys =
+    await generateKeyPair('RS256');
+
+export const ORIGIN =
+    'http://localhost:3001';
+
+let application;
+
+export async function googleCredential({
+    subject = randomUUID(),
+
+    audience = process.env.GOOGLE_CLIENT_ID,
+
+    issuer = 'https://accounts.google.com',
+
+    expiration = '1h',
+
+    privateKey = signingKeys.privateKey,
+} = {}) {
+    return new SignJWT({
+        email: `${subject}@example.com`,
+
+        email_verified: true,
+
+        name: 'Test User',
+    })
+        .setProtectedHeader({
+            alg: 'RS256',
+
+            kid: 'test-google-key',
+        })
+        .setSubject(subject)
+        .setIssuer(issuer)
+        .setAudience(audience)
+        .setIssuedAt()
+        .setExpirationTime(expiration)
+        .sign(privateKey);
+}
+
+/**
+ * Each agent maintains its own cookie jar,
+ * simulating an independent browser.
+ */
+export function guest() {
+    return request
+        .agent(application)
+        .set('Origin', ORIGIN)
+        .set('X-App-Request', '1');
+}
+
+export async function login(
+    subject = randomUUID(),
+) {
+    const client = guest();
+
+    const credential =
+        await googleCredential({
+            subject,
+        });
+
+    const response = await client
+        .post('/api/v1/auth/google')
+        .send({ credential })
+        .expect(200);
+
+    return {
+        client,
+
+        subject,
+
+        user: response.body.user,
+
+        cookie:
+            response.headers['set-cookie'][0]
+                .split(';')[0],
+    };
+}
+
 export const FAKE_KEY =
     'fake-elevenlabs-api-key-1234';
 
@@ -173,6 +277,12 @@ beforeAll(async () => {
 
     await database.connectDatabase();
 
+    const authRepository = await import(
+        '../../src/modules/auth/auth.repository.ts'
+    );
+
+    await authRepository.initializeAuth();
+
     const repository = await import(
         '../../src/modules/settings/settings.repository.ts'
     );
@@ -190,7 +300,7 @@ beforeAll(async () => {
         '../../src/app.ts'
     );
 
-    api = request(app);
+    application = app;
 });
 
 beforeEach(async () => {
@@ -225,6 +335,10 @@ beforeEach(async () => {
     globalThis.fetch.mockImplementation(
         providerRouter,
     );
+
+    const authenticated = await login();
+
+    api = authenticated.client;
 
     /**
      * Restore deterministic settings before
@@ -270,8 +384,10 @@ afterAll(async () => {
  */
 export async function createSession(
     text = 'الْحَمْدُ لِلَّهِ.',
+
+    client = api,
 ) {
-    const response = await api
+    const response = await client
         .post(`${BASE}/sessions`)
         .send({ text })
         .expect(201);
@@ -284,19 +400,19 @@ export async function createSession(
         sessionId: response.body.sessionId,
 
         get(path = '') {
-            return api
+            return client
                 .get(CURRENT + path)
                 .set('X-Session-Token', token);
         },
 
         post(path) {
-            return api
+            return client
                 .post(CURRENT + path)
                 .set('X-Session-Token', token);
         },
 
         remove() {
-            return api
+            return client
                 .delete(CURRENT)
                 .set('X-Session-Token', token);
         },
@@ -306,8 +422,14 @@ export async function createSession(
 /**
  * Create a session and prepare its script.
  */
-export async function preparedSession(text) {
-    const session = await createSession(text);
+export async function preparedSession(
+    text,
+    client = api,
+) {
+    const session = await createSession(
+        text,
+        client,
+    );
 
     await session
         .post('/script')

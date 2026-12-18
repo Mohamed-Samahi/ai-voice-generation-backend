@@ -32,6 +32,11 @@ import {
     getSession as getStoredSession,
 } from './session.store.ts';
 
+import {
+    getAuth,
+    trackAuthenticatedStream
+} from '../auth/auth.middleware.ts';
+
 export const getSessionToken = (
     req: Request,
 ): string => {
@@ -47,8 +52,15 @@ export const getSessionToken = (
 export const createSession = validateRequest(
     createSessionSchema,
 
-    ({ body }, _req, res) => {
-        const session = sessionService.createSession(body);
+    ({ body }, req, res) => {
+        const { user } = getAuth(req);
+
+        const session =
+            sessionService.createSession(
+                body,
+
+                user._id,
+            );
 
         res.status(201).json(session);
     },
@@ -96,6 +108,8 @@ export const events: RequestHandler = (
     const session = getStoredSession(token);
 
     subscribe(session, res);
+
+    trackAuthenticatedStream(req, res);
 };
 
 export const retry = validateRequest(

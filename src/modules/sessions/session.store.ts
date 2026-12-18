@@ -13,6 +13,10 @@ import {
     closeStreams,
 } from '../workflow/progress.ts';
 
+import {
+    WorkflowLimiter,
+} from '../workflow/workflow-limiter.ts';
+
 const SESSION_TTL_MS =
     env.SESSION_TTL_MINUTES * 60_000;
 
@@ -25,6 +29,8 @@ const MAX_AUDIO_BYTES =
 const FINAL_AUDIO_KEY = 'final';
 
 interface SessionEntry {
+    ownerId: string;
+
     session: Session;
 
     audioBuffers: Map<string, Buffer>;
@@ -42,6 +48,10 @@ interface SessionEntry {
  * Nothing stored here is persisted across server restarts.
  */
 const sessions = new Map<string, SessionEntry>();
+
+const workflowLimiter = new WorkflowLimiter(
+    env.WORKFLOW_REQUESTS_PER_MINUTE,
+);
 
 let cleanupTimer: NodeJS.Timeout | undefined;
 
@@ -122,6 +132,8 @@ const getEntry = (token: string): SessionEntry => {
 
 export const createSession = (
     originalText: string,
+
+    ownerId: string,
 ): {
     session: Session;
     token: string;
@@ -171,6 +183,7 @@ export const createSession = (
     };
 
     sessions.set(token, {
+        ownerId,
         session,
 
         audioBuffers: new Map(),
@@ -192,6 +205,34 @@ export const getSession = (
 ): Session => {
     return getEntry(token).session;
 };
+
+/**
+ * Authorization boundary for generation sessions.
+ *
+ * Check ownership before touching a session's
+ * expiration timer or accessing its contents.
+ *
+ * Missing and foreign sessions return the same
+ * error to avoid exposing their existence.
+ */
+export function assertSessionOwner(
+    token: string,
+    userId: string,
+): void {
+    const entry = sessions.get(token);
+
+    if (
+        !entry ||
+        entry.ownerId !== userId
+    ) {
+        throw new AppError(
+            'SESSION_MISSING',
+        );
+    }
+
+    // Validate expiration and refresh activity.
+    getEntry(token);
+}
 
 export const deleteSession = (
     token: string,
@@ -360,6 +401,40 @@ export const runExclusive = async <T>(
         }
     }
 };
+
+/**
+ * Combines two independent locks.
+ *
+ * 1. The existing generation-session lock.
+ * 2. The authenticated user's workflow lock.
+ *
+ * Approval and playback remain independent
+ * of expensive-operation rate limits.
+ */
+export function runWorkflowExclusive<T>(
+    token: string,
+
+    operation: (
+        session: Session,
+        signal: AbortSignal,
+    ) => Promise<T>,
+): Promise<T> {
+    const { ownerId } = getEntry(token);
+
+    return runExclusive(
+        token,
+
+        (session, signal) =>
+            workflowLimiter.run(
+                ownerId,
+
+                () => operation(
+                    session,
+                    signal,
+                ),
+            ),
+    );
+}
 
 export const startSessionCleanup = (): void => {
     if (cleanupTimer) {

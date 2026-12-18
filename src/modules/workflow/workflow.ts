@@ -13,7 +13,7 @@ import {
 } from '../../shared/logger/logger.ts';
 
 import {
-    runExclusive,
+    runWorkflowExclusive,
 } from '../sessions/session.store.ts';
 
 import type {
@@ -370,7 +370,7 @@ export function startWorkflow<T>(
     token: string,
     job: Job<T>,
 ): Promise<T> {
-    return runExclusive(
+    return runWorkflowExclusive(
         token,
         async (session, signal) => {
             if (session.failure) {
@@ -403,7 +403,7 @@ export function retryWorkflow(
     failureId: string,
     usageChecked = false,
 ) {
-    return runExclusive(
+    return runWorkflowExclusive(
         token,
         async (session, signal) => {
             const failure = session.failure;

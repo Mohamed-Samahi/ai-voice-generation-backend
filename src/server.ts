@@ -22,6 +22,10 @@ import {
     shutdownSessionStore,
 } from './modules/sessions/session.store.ts';
 
+import {
+    initializeAuth,
+} from './modules/auth/auth.repository.ts';
+
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const server = createServer(app);
@@ -136,7 +140,19 @@ const shutdown = async (
 };
 
 const startServer = async (): Promise<void> => {
+    if (env.NODE_ENV === 'test') {
+        throw new Error(
+            'Use the Vitest application harness in test mode',
+        );
+    }
+
     await connectDatabase();
+
+    await initializeAuth();
+
+    logger.info(
+        'Authentication indexes initialized',
+    );
 
     logger.info('MongoDB connection established');
 
