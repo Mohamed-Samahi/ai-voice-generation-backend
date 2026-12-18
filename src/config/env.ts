@@ -40,9 +40,6 @@ const envSchema = z.object({
         .max(1000)
         .default(20),
 
-    LLM_PROVIDER: z.enum(['gemini', 'openai'])
-        .default('gemini'),
-
     PORT: z.coerce.number().int().min(1).max(65535),
 
     LOG_LEVEL: z.enum([
@@ -95,11 +92,6 @@ const envSchema = z.object({
         .max(50_000)
         .default(10_000),
 
-    ELEVENLABS_DICTIONARY_ID: z.string()
-        .trim()
-        .max(128)
-        .default(''),
-
     FFMPEG_PATH: z.string()
         .trim()
         .min(1)
@@ -127,22 +119,12 @@ if (
     );
 }
 
-const provider = env.LLM_PROVIDER;
-
-const keyName = provider === 'gemini'
-    ? 'GEMINI_API_KEY'
-    : 'OPENAI_API_KEY';
-
-const apiKey = process.env[keyName]?.trim();
-
-if (!apiKey || /\s/.test(apiKey)) {
-    throw new Error(`Missing or invalid ${keyName}`);
-}
-
+/**
+ * Provider configuration is shared.
+ * Provider credentials belong to individual users.
+ */
 export const llm = Object.freeze({
-    provider,
-    apiKey,
-    model: provider === 'gemini'
-        ? 'gemini-3.5-flash-lite'
-        : 'gpt-5.4-mini',
+    provider: 'gemini' as const,
+
+    model: 'gemini-3.5-flash-lite',
 });

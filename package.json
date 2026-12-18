@@ -26,7 +26,6 @@
     "express-rate-limit": "^8.7.6",
     "jose": "^6.3.1",
     "mongodb": "^7.10.0",
-    "openai": "^7.74.1",
     "winston": "^3.19.0",
     "zod": "^4.6.7"
   },

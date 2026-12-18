@@ -98,6 +98,8 @@ export interface Session {
     failure: WorkflowFailure | null;
     progress: Progress;
 
+    credentialVersion?: string;
+
     createdAt: Date;
     lastActivityAt: Date;
     expiresAt: Date;

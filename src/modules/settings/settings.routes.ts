@@ -14,4 +14,10 @@ router.get('/', settingsController.getSettings);
 
 router.patch('/', settingsController.updateSettings);
 
+router.delete(
+    '/account',
+
+    settingsController.deleteAccount,
+);
+
 export default router;

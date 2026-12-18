@@ -1,15 +1,18 @@
 import { z } from 'zod';
 
-const promptSchema = z.string()
-    .trim()
-    .min(1)
-    .max(20_000);
-
 const apiKeySchema = z.string()
     .trim()
     .min(16)
     .max(1024)
-    .regex(/^[^\s*]+$/)
+    .regex(/^[\x21-\x7E]+$/)
+    .refine(value => !value.includes('*'))
+    .nullable();
+
+const resourceIdSchema = z.string()
+    .trim()
+    .min(1)
+    .max(128)
+    .regex(/^[a-zA-Z0-9_-]+$/)
     .nullable();
 
 const voiceSettingsSchema = z.strictObject({
@@ -23,33 +26,36 @@ const voiceSettingsSchema = z.strictObject({
         .max(1)
         .optional(),
 }).refine(
-    (settings) => Object.keys(settings).length > 0,
-    'At least one voice setting is required',
+    value => Object.keys(value).length > 0,
 );
 
 export const updateSettingsSchema = z.object({
     body: z.strictObject({
-        scriptTaggingPrompt: promptSchema.optional(),
+        geminiApiKey:
+            apiKeySchema.optional(),
 
-        pronunciationFixerPrompt: promptSchema.optional(),
+        elevenLabsApiKey:
+            apiKeySchema.optional(),
 
-        selectedVoiceId: z.string()
-            .trim()
-            .min(1)
-            .max(128)
-            .nullable()
-            .optional(),
+        selectedVoiceId:
+            resourceIdSchema.optional(),
 
-        voiceSettings: voiceSettingsSchema.optional(),
+        dictionaryId:
+            resourceIdSchema.optional(),
 
-        elevenLabsApiKey: apiKeySchema.optional(),
-
+        voiceSettings:
+            voiceSettingsSchema.optional(),
     }).refine(
-        (body) => Object.keys(body).length > 0,
-        'At least one setting is required',
+        value => Object.keys(value).length > 0,
     ),
 });
 
 export type UpdateSettingsInput = z.infer<
     typeof updateSettingsSchema
 >['body'];
+
+export const deleteAccountSchema = z.object({
+    body: z.strictObject({
+        confirmation: z.literal('DELETE'),
+    }),
+});

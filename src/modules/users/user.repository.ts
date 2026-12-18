@@ -1,5 +1,9 @@
 import { db } from '../../database/mongodb.ts';
 
+import {
+    AppError,
+} from '../../shared/errors/app-error.ts';
+
 export interface User {
     _id: string;
 
@@ -8,6 +12,8 @@ export interface User {
     name: string | null;
 
     picture: string | null;
+
+    deleting?: boolean;
 
     createdAt: Date;
 
@@ -72,6 +78,12 @@ export async function findOrCreateUser(
         );
     }
 
+    if (user.deleting) {
+        throw new AppError(
+            'ACCOUNT_DELETING',
+        );
+    }
+
     return user;
 }
 
@@ -81,4 +93,44 @@ export function findUserById(
     return users.findOne({
         _id: userId,
     });
+}
+
+export async function markUserDeleting(
+    userId: string,
+): Promise<void> {
+    await users.updateOne(
+        {
+            _id: userId,
+        },
+
+        {
+            $set: {
+                deleting: true,
+            },
+        },
+    );
+}
+
+export async function deleteUser(
+    userId: string,
+): Promise<void> {
+    await users.deleteOne({
+        _id: userId,
+
+        deleting: true,
+    });
+}
+
+export function findPendingDeletions() {
+    return users.find(
+        {
+            deleting: true,
+        },
+
+        {
+            projection: {
+                _id: 1,
+            },
+        },
+    );
 }

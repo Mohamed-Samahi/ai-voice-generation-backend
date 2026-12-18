@@ -15,17 +15,6 @@ Object.assign(process.env, {
     ENCRYPTION_MASTER_KEY:
         'a'.repeat(64),
 
-    LLM_PROVIDER: 'gemini',
-
-    GEMINI_API_KEY:
-        'fake-gemini-api-key',
-
-    OPENAI_API_KEY:
-        'fake-openai-api-key',
-
-    ELEVENLABS_DICTIONARY_ID:
-        'dictionary-test',
-
     SESSION_TTL_MINUTES: '30',
 
     SESSION_CLEANUP_INTERVAL_SECONDS: '60',
@@ -50,6 +39,18 @@ Object.assign(process.env, {
 
     WORKFLOW_REQUESTS_PER_MINUTE: '20',
 });
+
+/**
+ * Prove that the application does not depend
+ * on shared provider credentials.
+ */
+delete process.env.GEMINI_API_KEY;
+
+delete process.env.OPENAI_API_KEY;
+
+delete process.env.LLM_PROVIDER;
+
+delete process.env.ELEVENLABS_DICTIONARY_ID;
 
 // Never inherit live provider credentials.
 delete process.env.ELEVENLABS_API_KEY;

@@ -1,113 +1,147 @@
-import type { UpdateFilter } from 'mongodb';
+import {
+    randomUUID,
+} from 'node:crypto';
 
-import { db } from '../../database/mongodb.ts';
+import {
+    db,
+} from '../../database/mongodb.ts';
+
+import {
+    AppError,
+} from '../../shared/errors/app-error.ts';
 
 import type {
     Settings,
-    StoredApiKey,
 } from './settings.types.ts';
 
-import type {
-    UpdateSettingsInput,
-} from './settings.schema.ts';
+const collection =
+    db.collection<Settings>('user_settings');
 
-const collection = db.collection<Settings>('settings');
+/**
+ * Preserve the previous singleton configuration
+ * as an isolated legacy backup.
+ *
+ * It is never used as a credential fallback.
+ */
+export async function initializeSettings():
+    Promise<void> {
+    const legacy = await db
+        .listCollections({
+            name: 'settings',
+        })
+        .hasNext();
 
-const SETTINGS_ID = 'default' as const;
+    if (!legacy) {
+        return;
+    }
 
-type SettingsUpdate = Omit<
-    UpdateSettingsInput,
-    'elevenLabsApiKey'
-> & {
-    elevenLabsApiKey?: StoredApiKey | null;
-};
+    const backupExists = await db
+        .listCollections({
+            name: 'settings_legacy_phase9',
+        })
+        .hasNext();
 
-export const initializeSettings = async (): Promise<void> => {
+    if (backupExists) {
+        throw new Error(
+            'Legacy settings backup already exists',
+        );
+    }
+
+    await db.collection('settings').rename(
+        'settings_legacy_phase9',
+
+        {
+            dropTarget: false,
+        },
+    );
+}
+
+export function defaultSettings(
+    userId: string,
+): Settings {
     const now = new Date();
 
-    const defaults: Settings = {
-        _id: SETTINGS_ID,
+    return {
+        _id: userId,
 
-        scriptTaggingPrompt: '',
-        pronunciationFixerPrompt: '',
-
-        selectedVoiceId: null,
-
-        voiceSettings: {
-            stability: 0.5,
-            similarity_boost: 0.8,
-        },
+        geminiApiKey: null,
 
         elevenLabsApiKey: null,
 
+        selectedVoiceId: null,
+
+        dictionaryId: null,
+
+        voiceSettings: {
+            stability: 0.5,
+
+            similarity_boost: 0.8,
+        },
+
+        credentialVersion: randomUUID(),
+
+        revision: 0,
+
         createdAt: now,
+
         updatedAt: now,
     };
+}
 
-    await collection.updateOne(
-        { _id: SETTINGS_ID },
-        {
-            $setOnInsert: defaults,
-        },
-        { upsert: true },
-    );
-};
+export async function findSettings(
+    userId: string,
+): Promise<Settings> {
+    const settings = await collection.findOne({
+        _id: userId,
+    });
 
-export const findSettings = async (): Promise<Settings> => {
-    const settings = await collection.findOne(
-        { _id: SETTINGS_ID },
-        {
-            projection: {
-                llmApiKey: 0,
-            },
-        },
-    );
+    return settings ?? defaultSettings(userId);
+}
 
-    if (!settings) {
-        throw new Error('Application settings are missing');
-    }
+/**
+ * The revision is checked before replacing
+ * the existing settings document.
+ */
+export async function saveSettings(
+    settings: Settings,
+): Promise<Settings> {
+    const updated: Settings = {
+        ...settings,
 
-    return settings;
-};
+        revision: settings.revision + 1,
 
-export const updateSettings = async (
-    input: SettingsUpdate,
-): Promise<Settings> => {
-    const { voiceSettings, ...fields } = input;
-
-    const update: UpdateFilter<Settings> = {
-        $set: {
-            ...fields,
-
-            ...(voiceSettings?.stability !== undefined && {
-                'voiceSettings.stability':
-                    voiceSettings.stability,
-            }),
-
-            ...(voiceSettings?.similarity_boost !== undefined && {
-                'voiceSettings.similarity_boost':
-                    voiceSettings.similarity_boost,
-            }),
-
-            updatedAt: new Date(),
-        },
+        updatedAt: new Date(),
     };
 
-    const settings = await collection.findOneAndUpdate(
-        { _id: SETTINGS_ID },
-        update,
-        {
-            returnDocument: 'after',
+    if (settings.revision === 0) {
+        await collection.insertOne(updated);
 
-            projection: {
-                llmApiKey: 0,
-            },
-        },
-    );
-
-    if (!settings) {
-        throw new Error('Application settings are missing');
+        return updated;
     }
 
-    return settings;
-};
+    const result = await collection.replaceOne(
+        {
+            _id: settings._id,
+
+            revision: settings.revision,
+        },
+
+        updated,
+    );
+
+    if (!result.matchedCount) {
+        throw new AppError(
+            'SETTINGS_CONFLICT',
+        );
+    }
+
+    return updated;
+}
+
+export async function deleteSettings(
+    userId: string,
+): Promise<void> {
+    await collection.deleteOne({
+        _id: userId,
+    });
+}

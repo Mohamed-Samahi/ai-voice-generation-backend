@@ -1,126 +1,378 @@
 import {
+    randomUUID,
+} from 'node:crypto';
+
+import {
     encrypt,
     decrypt,
 } from '../../shared/security/encryption.ts';
 
-import { AppError } from '../../shared/errors/app-error.ts';
+import {
+    AppError,
+} from '../../shared/errors/app-error.ts';
 
-import * as settingsRepository from './settings.repository.ts';
+import {
+    withAccountLock,
+} from '../../shared/concurrency/account-lock.ts';
+
+import {
+    getDictionary,
+    listVoices,
+} from '../../shared/elevenlabs/elevenlabs.resources.ts';
+
+import {
+    findUserById,
+} from '../users/user.repository.ts';
+
+import {
+    verifyGeminiKey,
+    verifyElevenLabsKey,
+} from './provider-verification.ts';
+
+import {
+    findSettings,
+    saveSettings,
+} from './settings.repository.ts';
 
 import type {
+    ApiKeyField,
     Settings,
     SettingsResponse,
     StoredApiKey,
-    ApiKeyField,
 } from './settings.types.ts';
 
 import type {
     UpdateSettingsInput,
 } from './settings.schema.ts';
 
-const prepareApiKey = (
-    value: string | null,
+/**
+ * Bind each encrypted credential to:
+ *
+ * 1. Its authenticated owner.
+ * 2. Its specific provider.
+ *
+ * Copying encrypted data between accounts
+ * or between providers invalidates decryption.
+ */
+function encryptionContext(
+    userId: string,
+
     field: ApiKeyField,
-): StoredApiKey | null => {
-    if (value === null) {
-        return null;
+): string {
+    return JSON.stringify([
+        'provider-key-v1',
+
+        userId,
+
+        field,
+    ]);
+}
+
+function prepareKey(
+    userId: string,
+
+    field: ApiKeyField,
+
+    value: string,
+): StoredApiKey {
+    return {
+        encrypted: encrypt(
+            value,
+
+            encryptionContext(
+                userId,
+                field,
+            ),
+        ),
+
+        lastFour: value.slice(-4),
+
+        verifiedAt: new Date(),
+    };
+}
+
+function maskKey(
+    key: StoredApiKey | null,
+): string | null {
+    return key
+        ? `********${key.lastFour}`
+        : null;
+}
+
+export function decryptProviderKey(
+    settings: Settings,
+
+    field: ApiKeyField,
+): string {
+    const key = settings[field];
+
+    if (!key) {
+        throw new AppError(
+            field === 'geminiApiKey'
+                ? 'GEMINI_KEY_REQUIRED'
+                : 'VOICE_KEY',
+        );
     }
+
+    return decrypt(
+        key.encrypted,
+
+        encryptionContext(
+            settings._id,
+            field,
+        ),
+    );
+}
+
+function toResponse(
+    settings: Settings,
+): SettingsResponse {
+    const geminiConfigured =
+        Boolean(settings.geminiApiKey);
+
+    const elevenLabsConfigured =
+        Boolean(settings.elevenLabsApiKey);
+
+    const voiceSelected =
+        Boolean(settings.selectedVoiceId);
 
     return {
-        encrypted: encrypt(value, field),
-        lastFour: value.slice(-4),
+        geminiApiKey:
+            maskKey(settings.geminiApiKey),
+
+        elevenLabsApiKey:
+            maskKey(settings.elevenLabsApiKey),
+
+        selectedVoiceId:
+            settings.selectedVoiceId,
+
+        dictionaryId:
+            settings.dictionaryId,
+
+        voiceSettings:
+            settings.voiceSettings,
+
+        onboarding: {
+            geminiConfigured,
+
+            elevenLabsConfigured,
+
+            voiceSelected,
+
+            dictionarySelected:
+                Boolean(settings.dictionaryId),
+
+            readyForGeneration:
+                geminiConfigured &&
+                elevenLabsConfigured &&
+                voiceSelected,
+        },
+
+        verification: {
+            geminiModelReadAt:
+                settings.geminiApiKey?.verifiedAt ??
+                null,
+
+            elevenLabsVoicesReadAt:
+                settings.elevenLabsApiKey?.verifiedAt ??
+                null,
+        },
+
+        createdAt: settings.createdAt,
+
+        updatedAt: settings.updatedAt,
     };
-};
+}
 
-const maskApiKey = (
-    apiKey: StoredApiKey | null,
-): string | null => {
-    if (!apiKey) {
-        return null;
-    }
+export async function getSettings(
+    userId: string,
+): Promise<SettingsResponse> {
+    const settings = await findSettings(
+        userId,
+    );
 
-    return `********${apiKey.lastFour}`;
-};
+    return toResponse(settings);
+}
 
-/**
- * Explicitly maps the database document to its public response.
- *
- * Encrypted credentials, initialization vectors and authentication
- * tags must never be exposed through the HTTP API.
- */
-const toSettingsResponse = (
-    settings: Settings,
-): SettingsResponse => ({
-    scriptTaggingPrompt: settings.scriptTaggingPrompt,
-    pronunciationFixerPrompt: settings.pronunciationFixerPrompt,
+export async function getProviderApiKey(
+    userId: string,
 
-    selectedVoiceId: settings.selectedVoiceId,
-    voiceSettings: settings.voiceSettings,
-
-    elevenLabsApiKey: maskApiKey(settings.elevenLabsApiKey),
-
-    createdAt: settings.createdAt,
-    updatedAt: settings.updatedAt,
-});
-
-export const getSettings = async (): Promise<SettingsResponse> => {
-    const settings = await settingsRepository.findSettings();
-
-    return toSettingsResponse(settings);
-};
-
-export const updateSettings = async (
-    input: UpdateSettingsInput,
-): Promise<SettingsResponse> => {
-    const {
-        elevenLabsApiKey,
-        ...settings
-    } = input;
-
-    const updatedSettings =
-        await settingsRepository.updateSettings({
-            ...settings,
-
-            ...(elevenLabsApiKey !== undefined && {
-                elevenLabsApiKey: prepareApiKey(
-                    elevenLabsApiKey,
-                    'elevenLabsApiKey',
-                ),
-            }),
-        });
-
-    return toSettingsResponse(updatedSettings);
-};
-
-/**
- * Internal use only.
- *
- * Provider integrations retrieve decrypted credentials when
- * executing authorized server-side API operations.
- *
- * Never expose this function through an HTTP endpoint.
- */
-export const getProviderApiKey = async (
     field: ApiKeyField,
-): Promise<string> => {
-    const settings = await settingsRepository.findSettings();
+): Promise<string> {
+    const settings = await findSettings(
+        userId,
+    );
 
-    const apiKey = settings[field];
+    return decryptProviderKey(
+        settings,
+        field,
+    );
+}
 
-    if (!apiKey) {
-        throw new AppError('VOICE_KEY');
+export async function updateSettings(
+    userId: string,
+
+    input: UpdateSettingsInput,
+): Promise<SettingsResponse> {
+    const current = await findSettings(
+        userId,
+    );
+
+    const next: Settings = {
+        ...current,
+
+        voiceSettings: {
+            ...current.voiceSettings,
+
+            ...input.voiceSettings,
+        },
+    };
+
+    /**
+     * Validate every supplied key before
+     * changing any database state.
+     */
+    if (input.geminiApiKey !== undefined) {
+        const key = input.geminiApiKey;
+
+        if (key !== null) {
+            await verifyGeminiKey(key);
+        }
+
+        next.geminiApiKey = key === null
+            ? null
+            : prepareKey(
+                userId,
+                'geminiApiKey',
+                key,
+            );
+
+        next.credentialVersion =
+            randomUUID();
     }
 
-    return decrypt(apiKey.encrypted, field);
-};
+    if (
+        input.elevenLabsApiKey !== undefined
+    ) {
+        const key = input.elevenLabsApiKey;
 
-export const getScriptConfig = async () => {
-    const { scriptTaggingPrompt } =
-        await settingsRepository.findSettings();
+        if (key !== null) {
+            await verifyElevenLabsKey(key);
+        }
 
-    if (!scriptTaggingPrompt.trim()) {
-        throw new AppError('PROMPT_MISSING');
+        next.elevenLabsApiKey =
+            key === null
+                ? null
+                : prepareKey(
+                    userId,
+                    'elevenLabsApiKey',
+                    key,
+                );
+
+        next.credentialVersion =
+            randomUUID();
+
+        /**
+         * A replacement key might belong to
+         * another ElevenLabs account.
+         */
+        next.selectedVoiceId = null;
+
+        next.dictionaryId = null;
     }
 
-    return { scriptTaggingPrompt };
-};
+    if (
+        input.selectedVoiceId !== undefined
+    ) {
+        const voiceId = input.selectedVoiceId;
+
+        if (voiceId !== null) {
+            const key = decryptProviderKey(
+                next,
+                'elevenLabsApiKey',
+            );
+
+            const voices = await listVoices(
+                key,
+            );
+
+            const exists = voices.some(
+                voice => voice.id === voiceId,
+            );
+
+            if (!exists) {
+                throw new AppError(
+                    'VOICE_NOT_FOUND',
+                );
+            }
+        }
+
+        next.selectedVoiceId = voiceId;
+    }
+
+    if (input.dictionaryId !== undefined) {
+        const dictionaryId =
+            input.dictionaryId;
+
+        if (dictionaryId !== null) {
+            const key = decryptProviderKey(
+                next,
+                'elevenLabsApiKey',
+            );
+
+            await getDictionary(
+                key,
+
+                dictionaryId,
+            );
+        }
+
+        next.dictionaryId = dictionaryId;
+    }
+
+    /**
+     * Provider verification happens before acquiring
+     * the short-lived database mutation lock.
+     *
+     * Recheck identity and revision inside the lock.
+     */
+    return withAccountLock(
+        userId,
+
+        async () => {
+            const user = await findUserById(
+                userId,
+            );
+
+            if (!user) {
+                throw new AppError(
+                    'AUTH_EXPIRED',
+                );
+            }
+
+            if (user.deleting) {
+                throw new AppError(
+                    'ACCOUNT_DELETING',
+                );
+            }
+
+            const latest =
+                await findSettings(userId);
+
+            if (
+                latest.revision !==
+                current.revision
+            ) {
+                throw new AppError(
+                    'SETTINGS_CONFLICT',
+                );
+            }
+
+            const saved = await saveSettings(
+                next,
+            );
+
+            return toResponse(saved);
+        },
+    );
+}

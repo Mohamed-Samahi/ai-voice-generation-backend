@@ -119,6 +119,17 @@ export async function login(
 export const FAKE_KEY =
     'fake-elevenlabs-api-key-1234';
 
+export const FAKE_GEMINI_KEY =
+    'fake-gemini-api-key-5678';
+
+export const geminiMetadata = vi.fn();
+
+export const voices = vi.fn();
+
+export const dictionaryList = vi.fn();
+
+export let currentUserId;
+
 export const BASE = '/api/v1';
 
 export const CURRENT =
@@ -227,6 +238,39 @@ async function providerRouter(
     if (
         url.hostname ===
         'generativelanguage.googleapis.com' &&
+        url.pathname.startsWith('/v1beta/models/') &&
+        !url.pathname.endsWith(':generateContent')
+    ) {
+        return geminiMetadata(
+            url,
+            options,
+        );
+    }
+
+    if (
+        url.hostname === 'api.elevenlabs.io' &&
+        url.pathname === '/v2/voices'
+    ) {
+        return voices(
+            url,
+            options,
+        );
+    }
+
+    if (
+        url.hostname === 'api.elevenlabs.io' &&
+        url.pathname ===
+        '/v1/pronunciation-dictionaries'
+    ) {
+        return dictionaryList(
+            url,
+            options,
+        );
+    }
+
+    if (
+        url.hostname ===
+        'generativelanguage.googleapis.com' &&
         url.pathname.endsWith(':generateContent')
     ) {
         return gemini(body, options);
@@ -304,6 +348,59 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+    geminiMetadata.mockReset();
+
+    voices.mockReset();
+
+    dictionaryList.mockReset();
+
+    geminiMetadata.mockImplementation(
+        async () => Response.json({
+            name:
+                'models/gemini-3.5-flash-lite',
+
+            supportedGenerationMethods: [
+                'generateContent',
+            ],
+        }),
+    );
+
+    voices.mockImplementation(
+        async () => Response.json({
+            voices: [
+                {
+                    voice_id: 'voice-test',
+
+                    name: 'Test Voice',
+                },
+
+                {
+                    voice_id: 'another-voice',
+
+                    name: 'Another Voice',
+                },
+            ],
+
+            has_more: false,
+        }),
+    );
+
+    dictionaryList.mockImplementation(
+        async () => Response.json({
+            pronunciation_dictionaries: [
+                {
+                    id: 'dictionary-test',
+
+                    name: 'Arabic Dictionary',
+
+                    latest_version_id: 'version-1',
+                },
+            ],
+
+            has_more: false,
+        }),
+    );
+
     gemini.mockReset();
 
     tts.mockReset();
@@ -315,8 +412,8 @@ beforeEach(async () => {
     );
 
     dictionary.mockImplementation(
-        async () => Response.json({
-            id: 'dictionary-test',
+        async url => Response.json({
+            id: url.pathname.split('/').at(-1),
 
             name: 'Arabic Dictionary',
 
@@ -344,26 +441,59 @@ beforeEach(async () => {
      * Restore deterministic settings before
      * each test using the real HTTP endpoint.
      */
-    await api
+    currentUserId = authenticated.user.id;
+
+    await configureProviders(api);
+
+    /**
+     * Onboarding verification is separate from
+     * actual generation operations.
+     */
+    geminiMetadata.mockClear();
+
+    voices.mockClear();
+
+    dictionary.mockClear();
+
+    dictionaryList.mockClear();
+
+    gemini.mockClear();
+
+    tts.mockClear();
+});
+
+export async function configureProviders(
+    client,
+
+    {
+        geminiKey = FAKE_GEMINI_KEY,
+
+        elevenLabsKey = FAKE_KEY,
+
+        voiceId = 'voice-test',
+
+        dictionaryId = 'dictionary-test',
+    } = {},
+) {
+    return client
         .patch(`${BASE}/settings`)
         .send({
-            elevenLabsApiKey: FAKE_KEY,
+            geminiApiKey: geminiKey,
 
-            selectedVoiceId: 'voice-test',
+            elevenLabsApiKey: elevenLabsKey,
 
-            scriptTaggingPrompt:
-                'Add appropriate Arabic narration tags.',
+            selectedVoiceId: voiceId,
 
-            pronunciationFixerPrompt:
-                'Correct pronunciation.',
+            dictionaryId,
 
             voiceSettings: {
                 stability: 0.5,
+
                 similarity_boost: 0.8,
             },
         })
         .expect(200);
-});
+}
 
 afterEach(() => {
     shutdownSessionStore?.();

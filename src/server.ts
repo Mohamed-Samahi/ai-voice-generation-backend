@@ -26,6 +26,10 @@ import {
     initializeAuth,
 } from './modules/auth/auth.repository.ts';
 
+import {
+    resumeAccountDeletions,
+} from './modules/settings/account.service.ts';
+
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const server = createServer(app);
@@ -157,6 +161,12 @@ const startServer = async (): Promise<void> => {
     logger.info('MongoDB connection established');
 
     await initializeSettings();
+
+    await resumeAccountDeletions();
+
+    logger.info(
+        'Pending account deletions processed',
+    );
 
     logger.info('Application settings initialized');
 

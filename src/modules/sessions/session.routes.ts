@@ -10,7 +10,6 @@ import {
 
 import {
     getAuth,
-    requirePersonalProviderKeys,
 } from '../auth/auth.middleware.ts';
 
 const router = Router();
@@ -69,8 +68,6 @@ router.delete(
 router.post(
     '/current/script',
 
-    requirePersonalProviderKeys,
-
     sessionController.prepareScript,
 );
 
@@ -83,15 +80,11 @@ router.get(
 router.post(
     '/current/retry',
 
-    requirePersonalProviderKeys,
-
     sessionController.retry,
 );
 
 router.post(
     '/current/audio',
-
-    requirePersonalProviderKeys,
 
     audioController.generateAudio,
 );

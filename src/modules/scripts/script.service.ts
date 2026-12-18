@@ -12,7 +12,11 @@ import type {
 } from '../sessions/session.types.ts';
 
 import {
-    getScriptConfig,
+    getGenerationSettings,
+} from '../settings/generation-settings.ts';
+
+import {
+    decryptProviderKey,
 } from '../settings/settings.service.ts';
 
 import {
@@ -70,14 +74,24 @@ export function prepareScript(token: string) {
                         session.originalText,
                     );
 
-                    const { scriptTaggingPrompt } =
-                        await getScriptConfig();
+                    const settings =
+                        await getGenerationSettings(
+                            token,
+                        );
+
+                    const apiKey = decryptProviderKey(
+                        settings,
+
+                        'geminiApiKey',
+                    );
 
                     signal.throwIfAborted();
 
                     const plan = await planTags(
                         indexed,
-                        scriptTaggingPrompt,
+
+                        apiKey,
+
                         signal,
                     );
 

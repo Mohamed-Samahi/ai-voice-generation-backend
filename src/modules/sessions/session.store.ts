@@ -472,3 +472,32 @@ export const shutdownSessionStore = (): void => {
         releasedSessions: sessionCount,
     });
 };
+
+/**
+ * Internal ownership lookup.
+ *
+ * Used by provider adapters to resolve the
+ * correct authenticated account.
+ */
+export function getSessionOwnerId(
+    token: string,
+): string {
+    return getEntry(token).ownerId;
+}
+
+/**
+ * Release every temporary generation workflow
+ * belonging to a deleted account.
+ *
+ * Aborts active requests, closes streams
+ * and clears audio buffers.
+ */
+export function releaseUserSessions(
+    userId: string,
+): void {
+    for (const [token, entry] of sessions) {
+        if (entry.ownerId === userId) {
+            releaseSession(token, entry);
+        }
+    }
+}

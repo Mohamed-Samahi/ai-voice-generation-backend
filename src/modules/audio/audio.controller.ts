@@ -10,33 +10,42 @@ import {
 
 import * as audioService from './audio.service.ts';
 
-export const getVoices: RequestHandler = async (
-    _req,
-    res,
-) => {
-    const voices =
-        await audioService.getAvailableVoices();
+import {
+    getAuth,
+} from '../auth/auth.middleware.ts';
 
-    res.status(200).json({
-        total: voices.length,
+export const getVoices: RequestHandler =
+    async (req, res) => {
+        const { user } = getAuth(req);
 
-        voices,
-    });
-};
+        const voices =
+            await audioService.getAvailableVoices(
+                user._id,
+            );
 
-export const getDictionaries: RequestHandler = async (
-    _req,
-    res,
-) => {
-    const dictionaries =
-        await audioService.getAvailableDictionaries();
+        res.status(200).json({
+            total: voices.length,
 
-    res.status(200).json({
-        total: dictionaries.length,
+            voices,
+        });
+    };
 
-        dictionaries,
-    });
-};
+export const getDictionaries: RequestHandler =
+    async (req, res) => {
+        const { user } = getAuth(req);
+
+        const dictionaries =
+            await audioService
+                .getAvailableDictionaries(
+                    user._id,
+                );
+
+        res.status(200).json({
+            total: dictionaries.length,
+
+            dictionaries,
+        });
+    };
 
 export const generateAudio: RequestHandler = async (
     req,

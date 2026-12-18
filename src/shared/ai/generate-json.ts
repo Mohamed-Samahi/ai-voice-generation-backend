@@ -1,5 +1,3 @@
-import OpenAI from 'openai';
-import { zodTextFormat } from 'openai/helpers/zod';
 import { z } from 'zod';
 
 import { llm } from '../../config/env.ts';
@@ -7,19 +5,15 @@ import { AppError } from '../errors/app-error.ts';
 
 const timeoutMs = 60_000;
 
-const openai = llm.provider === 'openai'
-    ? new OpenAI({
-        apiKey: llm.apiKey,
-        timeout: timeoutMs,
-        maxRetries: 0,
-        logLevel: 'off',
-    })
-    : null;
-
 type JsonRequest<T extends z.ZodObject> = {
+    apiKey: string;
+
     instructions: string;
+
     input: string;
+
     schema: T;
+
     signal: AbortSignal;
 };
 
@@ -214,7 +208,7 @@ async function askGemini<T extends z.ZodObject>(
 
         headers: {
             'Content-Type': 'application/json',
-            'x-goog-api-key': llm.apiKey,
+            'x-goog-api-key': request.apiKey,
         },
 
         body: JSON.stringify({
@@ -251,54 +245,21 @@ async function askGemini<T extends z.ZodObject>(
 }
 
 /**
- * OpenAI adapter.
- * Uses the official OpenAI SDK.
+ * Gemini adapter.
+ *
+ * The application supplies the authenticated
+ * owner's credentials for every invocation.
+ *
+ * No shared LLM credentials are retained.
  */
-async function askOpenAI<T extends z.ZodObject>(
-    client: OpenAI,
-    request: JsonRequest<T>,
-    signal: AbortSignal,
-): Promise<string> {
-    const response = await client.responses.create({
-        model: llm.model,
-        store: false,
-
-        instructions: request.instructions,
-        input: request.input,
-
-        text: {
-            format: zodTextFormat(
-                request.schema,
-                'result',
-            ),
-        },
-    }, { signal });
-
-    if (
-        response.status !== 'completed' ||
-        !response.output_text
-    ) {
-        throw new AppError('INVALID_OUTPUT');
-    }
-
-    return response.output_text;
-}
-
-/**
- * Adapter Pattern
- *
- * Exposes a unified interface for structured AI generation.
- *
- * Application services remain independent of provider-specific
- * SDKs, request structures and response formats.
- *
- * Both providers share the same runtime validation,
- * cancellation and error-handling policies.
- */
-export async function generateJson<T extends z.ZodObject>(
+export async function generateJson<
+    T extends z.ZodObject,
+>(
     request: JsonRequest<T>,
 ): Promise<z.output<T>> {
-    const timeout = AbortSignal.timeout(timeoutMs);
+    const timeout = AbortSignal.timeout(
+        timeoutMs,
+    );
 
     const signal = AbortSignal.any([
         request.signal,
@@ -308,22 +269,24 @@ export async function generateJson<T extends z.ZodObject>(
     try {
         signal.throwIfAborted();
 
-        const text = openai
-            ? await askOpenAI(openai, request, signal)
-            : await askGemini(request, signal);
+        const text = await askGemini(
+            request,
+            signal,
+        );
 
         signal.throwIfAborted();
 
-        return request.schema.parse(JSON.parse(text));
+        return request.schema.parse(
+            JSON.parse(text),
+        );
     } catch (error) {
         if (request.signal.aborted) {
-            throw new AppError('SESSION_CLOSED');
+            throw new AppError(
+                'SESSION_CLOSED',
+            );
         }
 
-        if (
-            timeout.aborted ||
-            error instanceof OpenAI.APIConnectionTimeoutError
-        ) {
+        if (timeout.aborted) {
             throw new AppError('TIMEOUT');
         }
 
@@ -331,22 +294,15 @@ export async function generateJson<T extends z.ZodObject>(
             throw error;
         }
 
-        // Connection establishment failed before
-        // the request could be transmitted.
         if (
             error instanceof TypeError &&
             error.cause instanceof Error &&
             'code' in error.cause &&
-            error.cause.code === 'UND_ERR_CONNECT_TIMEOUT'
+            error.cause.code ===
+            'UND_ERR_CONNECT_TIMEOUT'
         ) {
-            throw new AppError('CONNECT_TIMEOUT');
-        }
-
-        if (error instanceof OpenAI.APIError) {
-            throw providerError(
-                error.status,
-                error.code ?? '',
-                retryAfter(error.headers),
+            throw new AppError(
+                'CONNECT_TIMEOUT',
             );
         }
 
@@ -354,9 +310,13 @@ export async function generateJson<T extends z.ZodObject>(
             error instanceof z.ZodError ||
             error instanceof SyntaxError
         ) {
-            throw new AppError('INVALID_OUTPUT');
+            throw new AppError(
+                'INVALID_OUTPUT',
+            );
         }
 
-        throw new AppError('OUTCOME_UNKNOWN');
+        throw new AppError(
+            'OUTCOME_UNKNOWN',
+        );
     }
 }

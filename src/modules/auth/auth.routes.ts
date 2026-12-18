@@ -49,6 +49,10 @@ import {
     requireAuth,
 } from './auth.middleware.ts';
 
+import {
+    withAccountLock,
+} from '../../shared/concurrency/account-lock.ts';
+
 const router = Router();
 
 const cookieOptions = {
@@ -121,25 +125,39 @@ router.post(
                     body.credential,
                 );
 
-            const user =
-                await findOrCreateUser(identity);
+            const { user, session } =
+                await withAccountLock(
+                    identity.subject,
 
-            const previous =
-                readAuthCookie(req);
+                    async () => {
+                        const user =
+                            await findOrCreateUser(
+                                identity,
+                            );
 
-            if (previous) {
-                await revokeLoginSession(
-                    previous,
-                );
+                        const previous =
+                            readAuthCookie(req);
 
-                closeLoginStreams(
-                    hashSessionToken(previous),
-                );
-            }
+                        if (previous) {
+                            await revokeLoginSession(
+                                previous,
+                            );
 
-            const session =
-                await createLoginSession(
-                    user._id,
+                            closeLoginStreams(
+                                hashSessionToken(previous),
+                            );
+                        }
+
+                        const session =
+                            await createLoginSession(
+                                user._id,
+                            );
+
+                        return {
+                            user,
+                            session,
+                        };
+                    },
                 );
 
             res.cookie(

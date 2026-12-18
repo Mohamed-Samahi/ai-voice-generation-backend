@@ -7,6 +7,7 @@ import {
 
 import {
     login,
+    configureProviders,
     preparedSession,
     providerError,
     tts,
@@ -17,6 +18,14 @@ describe('Multi-user workflow concurrency', () => {
         const userA = await login();
 
         const userB = await login();
+
+        await configureProviders(
+            userA.client,
+        );
+
+        await configureProviders(
+            userB.client,
+        );
 
         const first = await preparedSession(
             'الْحَمْدُ لِلَّهِ.',

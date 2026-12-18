@@ -23,7 +23,6 @@ import {
 import {
     protectWrites,
     requireAuth,
-    requirePersonalProviderKeys,
 } from './modules/auth/auth.middleware.ts';
 
 import authRoutes from './modules/auth/auth.routes.ts';
@@ -98,8 +97,6 @@ app.use('/api/v1', requireAuth);
 app.use(
     '/api/v1/settings',
 
-    requirePersonalProviderKeys,
-
     settingsRoutes,
 );
 
@@ -111,8 +108,6 @@ app.use(
 
 app.use(
     '/api/v1/audio',
-
-    requirePersonalProviderKeys,
 
     audioRoutes,
 );

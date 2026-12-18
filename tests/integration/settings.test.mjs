@@ -9,6 +9,7 @@ import {
     db,
     BASE,
     FAKE_KEY,
+    currentUserId
 } from '../helpers/app.mjs';
 
 describe('Settings API', () => {
@@ -26,9 +27,9 @@ describe('Settings API', () => {
         ).not.toContain(FAKE_KEY);
 
         const stored = await db
-            .collection('settings')
+            .collection('user_settings')
             .findOne({
-                _id: 'default',
+                _id: currentUserId,
             });
 
         expect(

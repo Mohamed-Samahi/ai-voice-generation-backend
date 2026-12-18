@@ -17,9 +17,9 @@ export interface SpeechConfig {
 
     similarityBoost: number;
 
-    dictionaryId: string;
+    dictionaryId: string | null;
 
-    dictionaryVersionId: string;
+    dictionaryVersionId: string | null;
 }
 
 export interface SpeechRequest {
@@ -170,15 +170,20 @@ export async function synthesizeSpeech(
                         config.similarityBoost,
                 },
 
-                pronunciation_dictionary_locators: [
-                    {
-                        pronunciation_dictionary_id:
-                            config.dictionaryId,
+                ...(
+                    config.dictionaryId &&
+                    config.dictionaryVersionId && {
+                        pronunciation_dictionary_locators: [
+                            {
+                                pronunciation_dictionary_id:
+                                    config.dictionaryId,
 
-                        version_id:
-                            config.dictionaryVersionId,
-                    },
-                ],
+                                version_id:
+                                    config.dictionaryVersionId,
+                            },
+                        ],
+                    }
+                ),
 
                 ...(previousRequestIds.length > 0 && {
                     previous_request_ids:

@@ -35,6 +35,8 @@ interface AuthContext {
 
     loginId: string;
 
+    createdAt: Date;
+
     expiresAt: Date;
 }
 
@@ -108,10 +110,18 @@ export const requireAuth: RequestHandler =
             throw new AppError('AUTH_EXPIRED');
         }
 
+        if (user.deleting) {
+            throw new AppError(
+                'ACCOUNT_DELETING',
+            );
+        }
+
         authenticatedRequests.set(req, {
             user,
 
             loginId: hashSessionToken(token),
+
+            createdAt: session.createdAt,
 
             expiresAt: session.expiresAt,
         });
@@ -212,23 +222,3 @@ export function closeLoginStreams(
 
     activeStreams.delete(loginId);
 }
-
-/**
- * Temporary Phase 9 protection.
- *
- * Current settings still contain shared provider
- * credentials. Only the isolated test harness
- * may exercise these paths until Phase 10.
- */
-export const requirePersonalProviderKeys:
-    RequestHandler = (_req, _res, next) => {
-        if (env.NODE_ENV === 'test') {
-            next();
-
-            return;
-        }
-
-        throw new AppError(
-            'PERSONAL_KEYS_REQUIRED',
-        );
-    };

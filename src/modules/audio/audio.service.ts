@@ -1,8 +1,4 @@
 import {
-    env,
-} from '../../config/env.ts';
-
-import {
     AppError,
 } from '../../shared/errors/app-error.ts';
 
@@ -22,8 +18,16 @@ import type {
 
 import {
     getProviderApiKey,
-    getSettings,
+    decryptProviderKey,
 } from '../settings/settings.service.ts';
+
+import {
+    getGenerationSettings,
+} from '../settings/generation-settings.ts';
+
+import type {
+    Settings,
+} from '../settings/settings.types.ts';
 
 import {
     getSession,
@@ -50,16 +54,24 @@ import {
     publish,
 } from '../workflow/progress.ts';
 
-export async function getAvailableVoices() {
+export async function getAvailableVoices(
+    userId: string,
+) {
     const apiKey = await getProviderApiKey(
+        userId,
+
         'elevenLabsApiKey',
     );
 
     return listVoices(apiKey);
 }
 
-export async function getAvailableDictionaries() {
+export async function getAvailableDictionaries(
+    userId: string,
+) {
     const apiKey = await getProviderApiKey(
+        userId,
+
         'elevenLabsApiKey',
     );
 
@@ -67,99 +79,117 @@ export async function getAvailableDictionaries() {
 }
 
 /**
- * Capture generation settings once per session.
+ * Freeze the voice and dictionary version
+ * for the lifetime of a generation workflow.
  *
- * Subsequent sentences and recovery attempts use
- * the same voice and dictionary version.
- *
- * Decrypted API credentials are never stored
- * inside the session.
+ * Provider credentials are resolved separately
+ * for each operation.
  */
 async function resolveSpeechConfig(
     session: Session,
+
+    settings: Settings,
+
     apiKey: string,
+
     signal: AbortSignal,
 ): Promise<SpeechConfig> {
     if (session.speechConfig) {
         return session.speechConfig;
     }
 
-    const settings = await getSettings();
-
     if (!settings.selectedVoiceId) {
-        throw new AppError('VOICE_NOT_SELECTED');
+        throw new AppError(
+            'VOICE_NOT_SELECTED',
+        );
     }
 
-    const dictionaryId =
-        env.ELEVENLABS_DICTIONARY_ID;
+    const dictionary =
+        settings.dictionaryId
+            ? await getDictionary(
+                apiKey,
 
-    if (!dictionaryId) {
-        throw new AppError('DICTIONARY_MISSING');
-    }
+                settings.dictionaryId,
 
-    signal.throwIfAborted();
-
-    const dictionary = await getDictionary(
-        apiKey,
-        dictionaryId,
-        signal,
-    );
+                signal,
+            )
+            : null;
 
     signal.throwIfAborted();
 
     const config: SpeechConfig = {
-        voiceId: settings.selectedVoiceId,
+        voiceId:
+            settings.selectedVoiceId,
 
         stability:
             settings.voiceSettings.stability,
 
         similarityBoost:
-            settings.voiceSettings.similarity_boost,
+            settings.voiceSettings
+                .similarity_boost,
 
-        dictionaryId: dictionary.id,
+        dictionaryId:
+            dictionary?.id ?? null,
 
-        dictionaryVersionId: dictionary.versionId,
+        dictionaryVersionId:
+            dictionary?.versionId ?? null,
     };
 
-    session.speechConfig = Object.freeze(config);
+    session.speechConfig =
+        Object.freeze(config);
 
     session.dictionaryVersionId =
-        dictionary.versionId;
+        config.dictionaryVersionId;
 
     return config;
 }
 
-/**
- * Inject the ElevenLabs speech adapter into
- * the Phase 6 sentence generation workflow.
- */
-export function generateAudio(token: string) {
+export function generateAudio(
+    token: string,
+) {
     return generateSentences(
         token,
 
         async (sentence, signal) => {
-            const session = getSession(token);
-
-            const apiKey = await getProviderApiKey(
-                'elevenLabsApiKey',
+            const session = getSession(
+                token,
             );
+
+            const settings =
+                await getGenerationSettings(
+                    token,
+                );
 
             signal.throwIfAborted();
 
-            const config = await resolveSpeechConfig(
-                session,
-                apiKey,
-                signal,
+            const apiKey = decryptProviderKey(
+                settings,
+
+                'elevenLabsApiKey',
             );
+
+            const config =
+                await resolveSpeechConfig(
+                    session,
+
+                    settings,
+
+                    apiKey,
+
+                    signal,
+                );
 
             const previousRequestIds =
                 getPreviousRequestIds(
                     session.sentences,
+
                     sentence.index,
                 );
 
             const maxBytes =
-                getRemainingAudioBytes(token);
+                getRemainingAudioBytes(
+                    token,
+                );
 
             signal.throwIfAborted();
 
