@@ -42,6 +42,7 @@ import {
 
 import {
     saveRecording,
+    findRecording,
 } from './recording.repository.ts';
 
 const MAX_SAVE_ATTEMPTS = 3;
@@ -135,8 +136,52 @@ export async function saveApprovedHistory(
         );
     }
 
+    if (state.status === 'saved') {
+        try {
+            await findRecording(
+                getSessionOwnerId(token),
+
+                state.recordingId,
+            );
+
+            return historyResponse(state);
+        } catch (error) {
+            if (signal.aborted) {
+                throw new AppError(
+                    'SESSION_CLOSED',
+                );
+            }
+
+            if (
+                error instanceof AppError &&
+                error.code === 'RECORDING_NOT_FOUND'
+            ) {
+                return {
+                    status: 'removed' as const,
+
+                    recordingId: null,
+
+                    canRetry: false,
+
+                    message:
+                        'تم حذف التسجيل من السجل. لا يزال بإمكانك تنزيله من الجلسة الحالية.',
+                };
+            }
+
+            return {
+                status: 'failed' as const,
+
+                recordingId: null,
+
+                canRetry: true,
+
+                message:
+                    'تعذّر التحقق من سجل التسجيلات. لا يزال بإمكانك تنزيل التسجيل الحالي.',
+            };
+        }
+    }
+
     if (
-        state.status === 'saved' ||
         state.attempts >= MAX_SAVE_ATTEMPTS ||
         (
             state.nextAttemptAt !== undefined &&

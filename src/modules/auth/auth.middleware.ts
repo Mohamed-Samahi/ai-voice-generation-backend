@@ -162,6 +162,14 @@ export const protectWrites: RequestHandler =
 /**
  * Close an SSE connection when its login expires.
  */
+/**
+ * Close authenticated progress streams when
+ * their login session expires.
+ *
+ * Node.js timers cannot represent delays longer
+ * than approximately 24.85 days. Longer login
+ * periods are scheduled in bounded intervals.
+ */
 export function trackAuthenticatedStream(
     req: Request,
     res: Response,
@@ -182,30 +190,56 @@ export function trackAuthenticatedStream(
         connections,
     );
 
-    const timeout = setTimeout(
-        () => {
-            if (!res.writableEnded) {
-                res.end();
-            }
-        },
+    const maximumDelay = 2_147_483_647;
 
-        Math.max(
-            0,
-            expiresAt.getTime() - Date.now(),
-        ),
-    );
+    let timeout: NodeJS.Timeout | undefined;
 
-    timeout.unref();
+    function scheduleExpiration(): void {
+        if (
+            res.destroyed ||
+            res.writableEnded
+        ) {
+            return;
+        }
+
+        const remaining =
+            expiresAt.getTime() - Date.now();
+
+        if (remaining <= 0) {
+            res.end();
+
+            return;
+        }
+
+        timeout = setTimeout(
+            scheduleExpiration,
+
+            Math.min(
+                remaining,
+                maximumDelay,
+            ),
+        );
+
+        timeout.unref();
+    }
 
     res.once('close', () => {
-        clearTimeout(timeout);
+        if (timeout) {
+            clearTimeout(timeout);
+        }
 
         connections.delete(res);
 
-        if (!connections.size) {
+        if (
+            !connections.size &&
+            activeStreams.get(loginId) ===
+            connections
+        ) {
             activeStreams.delete(loginId);
         }
     });
+
+    scheduleExpiration();
 }
 
 export function closeLoginStreams(

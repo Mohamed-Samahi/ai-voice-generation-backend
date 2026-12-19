@@ -448,7 +448,7 @@ describe('Approved recording history', () => {
         ).toBe(0);
     });
 
-    it('does not recreate deleted history through repeated approval', async () => {
+    it('does not recreate deleted history or return a stale recording ID', async () => {
         const { session } =
             await seedRecording(1);
 
@@ -461,13 +461,30 @@ describe('Approved recording history', () => {
         const id =
             approved.body.history.recordingId;
 
+        expect(id).toBeTruthy();
+
         await api
             .delete(`${RECORDINGS}/${id}`)
             .expect(204);
 
-        await session
+        const repeated = await session
             .post('/approve')
             .expect(200);
+
+        expect(repeated.body.status)
+            .toBe('approved');
+
+        expect(repeated.body.history)
+            .toMatchObject({
+                status: 'removed',
+
+                recordingId: null,
+
+                canRetry: false,
+            });
+
+        expect(repeated.body.history.message)
+            .toMatch(/\p{Script=Arabic}/u);
 
         expect(
             await db.collection('recordings')
@@ -478,6 +495,26 @@ describe('Approved recording history', () => {
 
         expect(historyList)
             .toHaveBeenCalledTimes(1);
+
+        expect(historyAudio)
+            .not.toHaveBeenCalled();
+
+        expect(tts)
+            .not.toHaveBeenCalled();
+
+        expect(gemini)
+            .not.toHaveBeenCalled();
+
+        // The active workflow's recording remains
+        // downloadable after history deletion.
+        const download = await session
+            .get('/download')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        expect(download.body.toString())
+            .toBe('original-recording');
     });
 
     it('reports revoked provider credentials without generating replacement speech', async () => {

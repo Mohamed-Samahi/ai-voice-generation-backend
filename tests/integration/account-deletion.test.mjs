@@ -14,7 +14,15 @@ import {
     preparedSession,
     configureProviders,
     tts,
+    providerError,
+    dictionaryWrite,
+    gemini,
 } from '../helpers/app.mjs';
+
+import {
+    seedRecording,
+    proposeCorrection,
+} from '../helpers/regeneration.mjs';
 
 const endpoint =
     `${BASE}/settings/account`;
@@ -225,5 +233,148 @@ describe('Account deletion', () => {
         await session
             .get()
             .expect(401);
+    });
+
+    it('aborts an active correction retry and removes its recovery checkpoint', async () => {
+        const {
+            session,
+            stored,
+        } = await seedRecording(2);
+
+        const other = await login();
+
+        await configureProviders(
+            other.client,
+        );
+
+        const input = await proposeCorrection(
+            session,
+            stored,
+            ['w0'],
+        );
+
+        tts.mockImplementationOnce(
+            async () =>
+                providerError(
+                    504,
+                    'timeout',
+                ),
+        );
+
+        const failed = await session
+            .post('/corrections/apply')
+            .send(input)
+            .expect(504);
+
+        expect(dictionaryWrite)
+            .toHaveBeenCalledTimes(1);
+
+        const failureId =
+            failed.body.failure.id;
+
+        let retrySignal;
+
+        tts.mockImplementationOnce(
+            async (_body, options) => {
+                retrySignal = options.signal;
+
+                return new Promise(
+                    (_resolve, reject) => {
+                        retrySignal.addEventListener(
+                            'abort',
+
+                            () => reject(
+                                retrySignal.reason,
+                            ),
+
+                            { once: true },
+                        );
+                    },
+                );
+            },
+        );
+
+        const retry = session
+            .post('/retry')
+            .send({
+                failureId,
+
+                usageChecked: true,
+            })
+            .then(response => response);
+
+        await vi.waitFor(
+            () => {
+                expect(retrySignal)
+                    .toBeDefined();
+            },
+
+            {
+                timeout: 5_000,
+            },
+        );
+
+        await api
+            .delete(endpoint)
+            .send({
+                confirmation: 'DELETE',
+            })
+            .expect(204);
+
+        const result = await retry;
+
+        expect(retrySignal.aborted)
+            .toBe(true);
+
+        expect(result.body.code)
+            .toBe('SESSION_CLOSED');
+
+        expect(tts)
+            .toHaveBeenCalledTimes(2);
+
+        expect(dictionaryWrite)
+            .toHaveBeenCalledTimes(1);
+
+        expect(gemini)
+            .toHaveBeenCalledTimes(1);
+
+        await session
+            .get()
+            .expect(401);
+
+        await session
+            .post('/retry')
+            .send({
+                failureId,
+
+                usageChecked: true,
+            })
+            .expect(401);
+
+        const collections = [
+            ['users', { _id: currentUserId }],
+
+            ['user_settings', { _id: currentUserId }],
+
+            ['auth_sessions', { userId: currentUserId }],
+
+            ['recordings', { ownerId: currentUserId }],
+        ];
+
+        for (const [name, filter] of collections) {
+            expect(
+                await db.collection(name)
+                    .countDocuments(filter),
+            ).toBe(0);
+        }
+
+        const unaffected = await other.client
+            .get(`${BASE}/settings`)
+            .expect(200);
+
+        expect(
+            unaffected.body.onboarding
+                .readyForGeneration,
+        ).toBe(true);
     });
 });

@@ -33,6 +33,14 @@ import {
     mockMutableDictionary,
 } from '../helpers/regeneration.mjs';
 
+import {
+    createHash,
+} from 'node:crypto';
+
+import {
+    fileURLToPath,
+} from 'node:url';
+
 const RECORDINGS =
     `${BASE}/recordings`;
 
@@ -357,6 +365,88 @@ describe('Complete correction and history workflow', () => {
             await login(currentUserId);
 
         const client = returning.client;
+
+        // Start an independent Node.js process to prove
+        // that recorded metadata survives application restart.
+        const independentUser = await login();
+
+        const helperPath = fileURLToPath(
+            new URL(
+                '../helpers/restart-playback.mjs',
+                import.meta.url,
+            ),
+        );
+
+        const expectedDigest = createHash('sha256')
+            .update(corrected.body)
+            .digest('hex');
+
+        const restartResult = execFileSync(
+            process.execPath,
+
+            [helperPath],
+
+            {
+                encoding: 'utf8',
+
+                timeout: 30_000,
+
+                maxBuffer: 1024 * 1024,
+
+                env: {
+                    ...process.env,
+
+                    NODE_ENV: 'test',
+
+                    LOG_LEVEL: 'error',
+                },
+
+                input: JSON.stringify({
+                    recordingId,
+
+                    sessionToken:
+                        session.token,
+
+                    cookie:
+                        returning.cookie,
+
+                    otherCookie:
+                        independentUser.cookie,
+
+                    expectedDigest,
+
+                    expectedOrder: [
+                        'history-4',
+                        'history-2',
+                        'history-5',
+                    ],
+
+                    clips: [
+                        [
+                            'history-4',
+
+                            tones.get(660)
+                                .toString('base64'),
+                        ],
+                        [
+                            'history-2',
+
+                            tones.get(440)
+                                .toString('base64'),
+                        ],
+                        [
+                            'history-5',
+
+                            tones.get(770)
+                                .toString('base64'),
+                        ],
+                    ],
+                }),
+            },
+        );
+
+        expect(restartResult)
+            .toContain('RESTART_PLAYBACK_PASSED');
 
         gemini.mockClear();
 
