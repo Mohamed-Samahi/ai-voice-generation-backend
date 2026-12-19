@@ -50,6 +50,10 @@ import {
     publish,
 } from '../workflow/progress.ts';
 
+import {
+    saveApprovedHistory,
+} from '../recordings/recording.save.ts';
+
 export async function getAvailableVoices(
     userId: string,
 ) {
@@ -228,17 +232,30 @@ export function getRecording(
     token: string,
     download = false,
 ): Buffer {
-    const { status } = getSession(token);
-
-    if (download && status !== 'approved') {
-        throw new AppError('APPROVAL_REQUIRED');
-    }
+    const session = getSession(token);
 
     if (
-        status !== 'reviewing' &&
-        status !== 'approved'
+        download &&
+        session.status !== 'approved'
     ) {
-        throw new AppError('REVIEW_REQUIRED_AUDIO');
+        throw new AppError(
+            'APPROVAL_REQUIRED',
+        );
+    }
+
+    const correctionRunning =
+        session.status === 'processing' &&
+        Boolean(session.correction?.proposal) &&
+        hasFinalAudio(token);
+
+    if (
+        session.status !== 'reviewing' &&
+        session.status !== 'approved' &&
+        !correctionRunning
+    ) {
+        throw new AppError(
+            'REVIEW_REQUIRED_AUDIO',
+        );
     }
 
     return getFinalAudio(token);
@@ -254,11 +271,17 @@ export function getRecording(
  */
 export function approveRecording(
     token: string,
+
+    input: {
+        title?: string;
+
+        audioRevision?: number;
+    } = {},
 ) {
     return runExclusive(
         token,
 
-        async session => {
+        async (session, signal) => {
             if (session.correction) {
                 throw new AppError(
                     'CORRECTION_PENDING',
@@ -277,6 +300,26 @@ export function approveRecording(
                 );
             }
 
+            // Original recordings remain compatible
+            // with the existing approval contract.
+            // Corrected recordings require the
+            // currently reviewed revision.
+            if (
+                (
+                    session.audioRevision > 1 &&
+                    input.audioRevision === undefined
+                ) ||
+                (
+                    input.audioRevision !== undefined &&
+                    input.audioRevision !==
+                    session.audioRevision
+                )
+            ) {
+                throw new AppError(
+                    'RECORDING_REVISION_STALE',
+                );
+            }
+
             if (session.status !== 'approved') {
                 session.status = 'approved';
 
@@ -292,10 +335,23 @@ export function approveRecording(
                 });
             }
 
+            const history =
+                await saveApprovedHistory(
+                    token,
+                    session,
+                    signal,
+                    input.title,
+                );
+
             return {
                 sessionId: session.id,
 
                 status: session.status,
+
+                audioRevision:
+                    session.audioRevision,
+
+                history,
             };
         },
     );

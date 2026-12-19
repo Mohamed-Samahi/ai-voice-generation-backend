@@ -25,6 +25,10 @@ import type {
     User,
 } from '../users/user.repository.ts';
 
+import {
+    clearLoginPlayback,
+} from '../recordings/recording.playback.ts';
+
 export const AUTH_COOKIE =
     env.NODE_ENV === 'production'
         ? '__Host-voice_session'
@@ -207,6 +211,8 @@ export function trackAuthenticatedStream(
 export function closeLoginStreams(
     loginId: string,
 ): void {
+    clearLoginPlayback(loginId);
+
     const connections =
         activeStreams.get(loginId);
 

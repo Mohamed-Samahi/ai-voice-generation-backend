@@ -14,6 +14,8 @@ import {
     getAuth,
 } from '../auth/auth.middleware.ts';
 
+import { z } from 'zod';
+
 export const getVoices: RequestHandler =
     async (req, res) => {
         const { user } = getAuth(req);
@@ -70,7 +72,7 @@ export const generateAudio: RequestHandler = async (
  * - MP3 downloads
  * - HEAD requests
  */
-function sendMp3(
+export function sendMp3(
     req: Request,
     res: Response,
     audio: Buffer,
@@ -169,17 +171,36 @@ export const preview: RequestHandler = (
 /**
  * Approve the complete recording.
  */
-export const approve: RequestHandler = async (
-    req,
-    res,
-) => {
-    const result =
-        await audioService.approveRecording(
-            getSessionToken(req),
+const approveSchema = z.strictObject({
+    title: z.string()
+        .trim()
+        .min(1)
+        .max(120)
+        .refine(
+            value => !/\p{C}/u.test(value),
+        )
+        .optional(),
+
+    audioRevision: z.number()
+        .int()
+        .positive()
+        .optional(),
+});
+
+export const approve: RequestHandler =
+    async (req, res) => {
+        const input = approveSchema.parse(
+            req.body ?? {},
         );
 
-    res.status(200).json(result);
-};
+        const result =
+            await audioService.approveRecording(
+                getSessionToken(req),
+                input,
+            );
+
+        res.status(200).json(result);
+    };
 
 /**
  * Download the approved recording.

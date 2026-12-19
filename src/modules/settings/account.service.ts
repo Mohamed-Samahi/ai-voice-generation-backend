@@ -1,6 +1,10 @@
 import {
-    db,
-} from '../../database/mongodb.ts';
+    removeUserRecordings,
+} from '../recordings/recording.repository.ts';
+
+import {
+    clearRecordingPlayback,
+} from '../recordings/recording.playback.ts';
 
 import {
     AppError,
@@ -42,20 +46,13 @@ async function cleanupAccount(
 ): Promise<void> {
     releaseUserSessions(userId);
 
+    clearRecordingPlayback(userId);
+
     await revokeAllLoginSessions(userId);
 
     await deleteSettings(userId);
 
-    /**
-     * Recording history metadata will be
-     * introduced in Phase 13A.
-     *
-     * No external ElevenLabs data is deleted.
-     */
-    await db.collection('recordings')
-        .deleteMany({
-            userId,
-        });
+    await removeUserRecordings(userId);
 
     await deleteUser(userId);
 }

@@ -30,6 +30,14 @@ import {
     resumeAccountDeletions,
 } from './modules/settings/account.service.ts';
 
+import {
+    initializeRecordings,
+} from './modules/recordings/recording.repository.ts';
+
+import {
+    shutdownPlayback,
+} from './modules/recordings/recording.playback.ts';
+
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const server = createServer(app);
@@ -103,6 +111,8 @@ const shutdown = async (
 
         const serverClosed = closeServer();
 
+        shutdownPlayback();
+
         shutdownSessionStore();
 
         await serverClosed;
@@ -161,6 +171,12 @@ const startServer = async (): Promise<void> => {
     logger.info('MongoDB connection established');
 
     await initializeSettings();
+
+    await initializeRecordings();
+
+    logger.info(
+        'Recording history indexes initialized',
+    );
 
     await resumeAccountDeletions();
 

@@ -146,4 +146,9 @@ router.post(
     correctionController.confirm,
 );
 
+router.post(
+    '/current/corrections/apply',
+    correctionController.apply,
+);
+
 export default router;

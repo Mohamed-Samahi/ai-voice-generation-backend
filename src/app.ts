@@ -33,6 +33,9 @@ import sessionRoutes from './modules/sessions/session.routes.ts';
 
 import audioRoutes from './modules/audio/audio.routes.ts';
 
+import recordingRoutes
+    from './modules/recordings/recording.routes.ts';
+
 const app = express();
 
 app.disable('x-powered-by');
@@ -110,6 +113,11 @@ app.use(
     '/api/v1/audio',
 
     audioRoutes,
+);
+
+app.use(
+    '/api/v1/recordings',
+    recordingRoutes,
 );
 
 app.use(notFound);

@@ -18,6 +18,8 @@ interface RequestOptions {
     body?: unknown;
 
     dictionaryWrite?: boolean;
+
+    history?: 'metadata' | 'audio';
 }
 
 const providerErrorSchema = z.object({
@@ -218,9 +220,11 @@ export async function elevenLabsRequest<T>(
                     'xi-api-key':
                         options.apiKey,
 
-                    Accept: generation
-                        ? 'audio/mpeg'
-                        : 'application/json',
+                    Accept:
+                        generation ||
+                            options.history === 'audio'
+                            ? 'audio/mpeg'
+                            : 'application/json',
 
                     ...(hasBody && {
                         'Content-Type':
@@ -233,6 +237,41 @@ export async function elevenLabsRequest<T>(
         );
 
         if (!response.ok) {
+            if (options.history) {
+                if (
+                    response.status === 404 &&
+                    options.history === 'audio'
+                ) {
+                    await response.body?.cancel();
+
+                    throw new AppError(
+                        'HISTORY_CLIP_MISSING',
+                    );
+                }
+
+                if (response.status === 403) {
+                    await response.body?.cancel();
+
+                    throw new AppError(
+                        'HISTORY_PERMISSION',
+                    );
+                }
+
+                if (response.status === 429) {
+                    await response.body?.cancel();
+
+                    throw new AppError(
+                        'RATE_LIMIT',
+                        {
+                            retryAfterMs:
+                                getRetryDelay(
+                                    response.headers,
+                                ),
+                        },
+                    );
+                }
+            }
+
             if (dictionaryWrite) {
                 if (
                     response.status >= 500 ||
@@ -256,6 +295,15 @@ export async function elevenLabsRequest<T>(
 
                     generation,
                 );
+
+            if (
+                options.history &&
+                error.code === 'VOICE_PERMISSION'
+            ) {
+                throw new AppError(
+                    'HISTORY_PERMISSION',
+                );
+            }
 
             if (
                 dictionaryWrite &&

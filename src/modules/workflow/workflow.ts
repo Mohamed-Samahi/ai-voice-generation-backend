@@ -277,10 +277,15 @@ export async function runStep<T>(
                 sentence.status = 'failed';
             }
 
+            const correctionInProgress =
+                Boolean(session.correction?.proposal);
+
             session.status =
-                step === 'pronunciation_correction'
+                step === 'pronunciation_correction' ||
+                    correctionInProgress
                     ? 'reviewing'
                     : 'failed';
+
             session.currentStep = null;
 
             const preserved =
@@ -291,10 +296,19 @@ export async function runStep<T>(
                     ? ' احتفظنا بالمقاطع المكتملة في هذه الجلسة.'
                     : '';
 
+            const correctionNotice =
+                correctionInProgress
+                    ? (
+                        ' التسجيل السابق ما زال متاحًا.' +
+                        ' قد تكون تعديلات القاموس قد حُفظت بالفعل.'
+                    )
+                    : '';
+
             const message =
                 `تعذّر ${label}. ` +
                 error.publicMessage +
-                preserved;
+                preserved +
+                correctionNotice;
 
             const failure: WorkflowFailure = {
                 id: randomUUID(),
@@ -471,10 +485,25 @@ export function retryWorkflow(
 export function discardCorrectionFailure(
     session: Session,
 ): void {
-    if (
-        session.failure?.step !==
-        'pronunciation_correction'
-    ) {
+    const failure = session.failure;
+
+    if (!failure || !session.correction) {
+        return;
+    }
+
+    const correctionStep =
+        failure.step ===
+        'pronunciation_correction' ||
+        failure.step ===
+        'dictionary_update' ||
+        failure.step ===
+        'audio_regeneration' ||
+        (
+            failure.step === 'audio_merging' &&
+            Boolean(session.correction.proposal)
+        );
+
+    if (!correctionStep) {
         return;
     }
 
@@ -499,6 +528,6 @@ export function discardCorrectionFailure(
             session.sentences.length,
 
         message:
-            'تم الاحتفاظ بالتسجيل الحالي دون تعديل.',
+            'تم الاحتفاظ بالتسجيل السابق. قد تبقى تعديلات القاموس المحفوظة سارية.',
     });
 }

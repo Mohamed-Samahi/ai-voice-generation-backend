@@ -88,6 +88,37 @@ export interface WorkflowFailure {
     retryAt?: number;
 }
 
+export interface AppliedCorrection {
+    confirmationId: string;
+
+    sourceRevision: number;
+
+    audioRevision: number;
+
+    affectedSentenceIds: string[];
+}
+
+export interface HistorySaveState {
+    recordingId: string;
+
+    audioRevision: number;
+
+    title: string;
+
+    createdAt: Date;
+
+    attempts: number;
+
+    status:
+    | 'pending'
+    | 'saved'
+    | 'failed';
+
+    message: string;
+
+    nextAttemptAt?: number;
+}
+
 export interface Session {
     id: string;
 
@@ -115,6 +146,10 @@ export interface Session {
     audioRevision: number;
 
     correction?: CorrectionSnapshot;
+
+    lastAppliedCorrection?: AppliedCorrection;
+
+    history?: HistorySaveState;
 
     createdAt: Date;
     lastActivityAt: Date;

@@ -152,6 +152,10 @@ export const dictionaryCreate = vi.fn();
 
 export const dictionaryWrite = vi.fn();
 
+export const historyList = vi.fn();
+
+export const historyAudio = vi.fn();
+
 /**
  * Simulate Gemini's structured response.
  */
@@ -381,6 +385,29 @@ async function providerRouter(
         return tts(body, options, url);
     }
 
+    if (
+        url.hostname === 'api.elevenlabs.io' &&
+        url.pathname === '/v1/history' &&
+        options.method === 'GET'
+    ) {
+        return historyList(
+            url,
+            options,
+        );
+    }
+
+    if (
+        url.hostname === 'api.elevenlabs.io' &&
+        /^\/v1\/history\/[^/]+\/audio$/
+            .test(url.pathname) &&
+        options.method === 'GET'
+    ) {
+        return historyAudio(
+            url,
+            options,
+        );
+    }
+
     throw new Error(
         `Unexpected provider endpoint: ${url.pathname}`,
     );
@@ -419,6 +446,12 @@ beforeAll(async () => {
     );
 
     await repository.initializeSettings();
+
+    const recordings = await import(
+        '../../src/modules/recordings/recording.repository.ts'
+    );
+
+    await recordings.initializeRecordings();
 
     const store = await import(
         '../../src/modules/sessions/session.store.ts'
@@ -497,6 +530,26 @@ beforeEach(async () => {
     dictionaryCreate.mockReset();
 
     dictionaryWrite.mockReset();
+
+    historyList.mockReset();
+
+    historyAudio.mockReset();
+
+    historyList.mockImplementation(
+        async () => Response.json({
+            history: [],
+
+            has_more: false,
+        }),
+    );
+
+    historyAudio.mockImplementation(
+        async () => {
+            throw new Error(
+                'Unexpected history audio request',
+            );
+        },
+    );
 
     dictionaryCreate.mockImplementation(
         async () => {
@@ -602,8 +655,17 @@ export async function configureProviders(
         .expect(200);
 }
 
-afterEach(() => {
+afterEach(async () => {
     shutdownSessionStore?.();
+
+    const playback = await import(
+        '../../src/modules/recordings/recording.playback.ts'
+    );
+
+    playback.shutdownPlayback();
+
+    await db.collection('recordings')
+        .deleteMany({});
 });
 
 afterAll(async () => {

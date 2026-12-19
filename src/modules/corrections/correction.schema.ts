@@ -39,3 +39,16 @@ export type ConfirmCorrectionInput =
     z.output<
         typeof confirmCorrectionSchema
     >['body'];
+
+export const applyCorrectionSchema =
+    z.object({
+        body: z.strictObject({
+            confirmationId:
+                z.uuid(),
+
+            audioRevision:
+                z.number()
+                    .int()
+                    .positive(),
+        }),
+    });

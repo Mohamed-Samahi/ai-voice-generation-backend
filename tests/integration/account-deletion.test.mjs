@@ -63,9 +63,17 @@ describe('Account deletion', () => {
     it('removes all application data belonging to the account', async () => {
         await db.collection('recordings')
             .insertOne({
-                userId: currentUserId,
+                _id: crypto.randomUUID(),
+
+                ownerId: currentUserId,
 
                 title: 'Test recording',
+
+                createdAt: new Date(),
+
+                historyItemIds: [
+                    'history-1',
+                ],
             });
 
         await api
@@ -93,7 +101,7 @@ describe('Account deletion', () => {
 
             db.collection('recordings')
                 .countDocuments({
-                    userId: currentUserId,
+                    ownerId: currentUserId,
                 }),
         ]);
 

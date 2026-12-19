@@ -48,7 +48,7 @@ export interface SpeechResult {
  * Abort consumption immediately when the session
  * storage limit would be exceeded.
  */
-async function readAudio(
+export async function readAudio(
     response: Response,
     maxBytes: number,
 ): Promise<Buffer> {

@@ -17,6 +17,15 @@ import {
     WorkflowLimiter,
 } from '../workflow/workflow-limiter.ts';
 
+import type {
+    ScriptSentence,
+    AppliedCorrection,
+} from './session.types.ts';
+
+import type {
+    SpeechConfig,
+} from '../../shared/elevenlabs/elevenlabs.tts.ts';
+
 const SESSION_TTL_MS =
     env.SESSION_TTL_MINUTES * 60_000;
 
@@ -519,4 +528,192 @@ export function releaseUserSessions(
             releaseSession(token, entry);
         }
     }
+}
+
+interface AudioRevisionInput {
+    sourceRevision: number;
+
+    confirmationId: string;
+
+    sentences: ScriptSentence[];
+
+    replacements: ReadonlyMap<string, Buffer>;
+
+    finalAudio: Buffer;
+
+    config: SpeechConfig;
+}
+
+export function commitAudioRevision(
+    token: string,
+    input: AudioRevisionInput,
+): AppliedCorrection {
+    const entry = getEntry(token);
+
+    const { session } = entry;
+
+    const snapshot = session.correction;
+
+    if (
+        !snapshot?.proposal ||
+        snapshot.confirmationId !==
+        input.confirmationId ||
+        snapshot.audioRevision !==
+        input.sourceRevision ||
+        session.audioRevision !==
+        input.sourceRevision
+    ) {
+        throw new AppError(
+            'CORRECTION_PREVIEW_STALE',
+        );
+    }
+
+    if (session.status === 'approved') {
+        throw new AppError(
+            'ALREADY_APPROVED',
+        );
+    }
+
+    const expected = new Set(
+        snapshot.selection.sentenceIds,
+    );
+
+    if (
+        !input.finalAudio.length ||
+        expected.size === 0 ||
+        expected.size !== input.replacements.size ||
+        input.sentences.length !==
+        session.sentences.length
+    ) {
+        throw new AppError(
+            'INVALID_OUTPUT',
+        );
+    }
+
+    // Build the next revision independently.
+    // Existing audio remains untouched until
+    // every validation has succeeded.
+    const nextBuffers = new Map(
+        entry.audioBuffers,
+    );
+
+    for (
+        let index = 0;
+        index < input.sentences.length;
+        index++
+    ) {
+        const sentence = input.sentences[index];
+
+        if (
+            sentence.id !==
+            session.sentences[index].id ||
+            sentence.status !== 'completed'
+        ) {
+            throw new AppError(
+                'INVALID_OUTPUT',
+            );
+        }
+
+        const key = `sentence:${sentence.id}`;
+
+        if (expected.has(sentence.id)) {
+            const replacement =
+                input.replacements.get(
+                    sentence.id,
+                );
+
+            if (!replacement?.length) {
+                throw new AppError(
+                    'CLIP_MISSING',
+                );
+            }
+
+            nextBuffers.set(
+                key,
+                replacement,
+            );
+        }
+
+        if (!nextBuffers.get(key)?.length) {
+            throw new AppError(
+                'CLIP_MISSING',
+            );
+        }
+    }
+
+    for (const id of input.replacements.keys()) {
+        if (
+            !expected.has(id) ||
+            !input.sentences.some(
+                sentence => sentence.id === id,
+            )
+        ) {
+            throw new AppError(
+                'CORRECTION_PREVIEW_STALE',
+            );
+        }
+    }
+
+    nextBuffers.set(
+        FINAL_AUDIO_KEY,
+        input.finalAudio,
+    );
+
+    let nextBytes = 0;
+
+    for (const buffer of nextBuffers.values()) {
+        nextBytes += buffer.length;
+    }
+
+    if (nextBytes > MAX_AUDIO_BYTES) {
+        throw new AppError(
+            'AUDIO_LIMIT',
+        );
+    }
+
+    const applied: AppliedCorrection = {
+        confirmationId:
+            input.confirmationId,
+
+        sourceRevision:
+            input.sourceRevision,
+
+        audioRevision:
+            input.sourceRevision + 1,
+
+        affectedSentenceIds:
+            input.sentences
+                .filter(sentence =>
+                    expected.has(sentence.id),
+                )
+                .map(sentence => sentence.id),
+    };
+
+    // Atomic in-process commit.
+    // No asynchronous work is allowed below.
+    entry.audioBuffers = nextBuffers;
+
+    entry.audioBytes = nextBytes;
+
+    session.sentences = input.sentences;
+
+    session.speechConfig = Object.freeze({
+        ...input.config,
+    });
+
+    session.dictionaryVersionId =
+        input.config.dictionaryVersionId;
+
+    session.audioRevision =
+        applied.audioRevision;
+
+    session.lastAppliedCorrection = applied;
+
+    session.status = 'reviewing';
+
+    delete session.correction;
+
+    delete session.history;
+
+    return applied;
 }

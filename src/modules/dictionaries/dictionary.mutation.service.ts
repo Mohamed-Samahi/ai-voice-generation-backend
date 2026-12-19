@@ -711,6 +711,8 @@ export function applyConfirmedDictionaryUpdate(
     input: ConfirmedDictionaryUpdate,
 
     signal?: AbortSignal,
+
+    expectedSettingsRevision?: number,
 ): Promise<DictionaryUpdateResult> {
     return withAccountLock(
         userId,
@@ -739,6 +741,27 @@ export function applyConfirmedDictionaryUpdate(
              */
             const completed =
                 completedUpdates.get(input);
+
+            const recoveringUpdate =
+                pendingUpdates.has(input);
+
+            const recoveringCreation =
+                settings.dictionaryCreationPending &&
+                input.dictionaryId === null &&
+                input.allowCreation;
+
+            if (
+                expectedSettingsRevision !== undefined &&
+                settings.revision !==
+                expectedSettingsRevision &&
+                !completed &&
+                !recoveringUpdate &&
+                !recoveringCreation
+            ) {
+                throw new AppError(
+                    'CORRECTION_PREVIEW_STALE',
+                );
+            }
 
             if (completed) {
                 if (

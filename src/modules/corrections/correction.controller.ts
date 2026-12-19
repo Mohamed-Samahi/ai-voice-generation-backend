@@ -18,6 +18,14 @@ import {
 import * as correctionService
     from './correction.service.ts';
 
+import {
+    applyCorrectionSchema,
+} from './correction.schema.ts';
+
+import {
+    applyCorrection,
+} from './regeneration.service.ts';
+
 export const preview: RequestHandler =
     async (req, res) => {
         const token = getSessionToken(
@@ -71,5 +79,20 @@ export const dismiss = validateRequest(
             );
 
         res.status(204).end();
+    },
+);
+
+export const apply = validateRequest(
+    applyCorrectionSchema,
+
+    async ({ body }, req, res) => {
+        const token = getSessionToken(req);
+
+        const result = await applyCorrection(
+            token,
+            body,
+        );
+
+        res.status(200).json(result);
     },
 );
