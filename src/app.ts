@@ -40,6 +40,20 @@ const app = express();
 
 app.disable('x-powered-by');
 
+/**
+ * Render forwards incoming requests through
+ * its managed reverse proxy.
+ *
+ * Trust the immediate proxy for IP-based
+ * login rate limiting.
+ */
+if (
+    env.NODE_ENV === 'production' &&
+    process.env.RENDER === 'true'
+) {
+    app.set('trust proxy', 1);
+}
+
 app.use(requestLogger);
 
 app.use(cors({
