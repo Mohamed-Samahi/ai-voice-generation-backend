@@ -2,6 +2,11 @@ import type {
     ConfirmedDictionaryUpdate,
 } from '../dictionaries/dictionary.mutation.service.ts';
 
+import type {
+    ReadingMode,
+    PronunciationPair,
+} from './pronunciation-context.ts';
+
 export interface CorrectionTarget {
     wordId: string;
 
@@ -18,6 +23,10 @@ export interface CorrectionTarget {
     end: number;
 
     previousAliases: string[];
+
+    readingMode: ReadingMode;
+
+    existingVariants?: PronunciationPair;
 }
 
 export interface CorrectionSentence {
@@ -48,13 +57,16 @@ export interface ProposedAlias {
     originalWord: string;
 
     alias: string;
+
+    contextual?: PronunciationPair;
 }
 
 export interface CorrectionProposal {
     aliases: ProposedAlias[];
 
-    dictionaryUpdate:
-    ConfirmedDictionaryUpdate;
+    dictionaryUpdate: ConfirmedDictionaryUpdate;
+
+    contextualRules: PronunciationPair[];
 }
 
 export interface CorrectionSnapshot {

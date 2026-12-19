@@ -680,6 +680,9 @@ afterEach(async () => {
 
     await db.collection('recordings')
         .deleteMany({});
+
+    await db.collection('contextual_pronunciations')
+        .deleteMany({});
 });
 
 afterAll(async () => {

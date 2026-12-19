@@ -57,17 +57,30 @@ import type {
     CorrectionSnapshot,
 } from './correction.types.ts';
 
+import {
+    applyPronunciationContext,
+    mergePronunciations,
+} from './pronunciation-context.ts';
+
+import {
+    savePronunciations,
+} from './pronunciation.repository.ts';
+
+import {
+    withAccountLock,
+} from '../../shared/concurrency/account-lock.ts';
+
 interface ApplyCorrectionInput {
     confirmationId: string;
 
     audioRevision: number;
 }
 
-type DictionaryResult = Awaited<
-    ReturnType<
-        typeof applyConfirmedDictionaryUpdate
-    >
->;
+interface DictionaryResult {
+    dictionaryId: string | null;
+
+    versionId: string | null;
+}
 
 function resolveSnapshot(
     session: Session,
@@ -255,6 +268,39 @@ export function applyCorrection(
 
             const working = workingSentences;
 
+            const hasGeneralCorrections =
+                proposal.dictionaryUpdate
+                    .corrections.length > 0;
+
+            if (
+                !dictionaryResult &&
+                !hasGeneralCorrections
+            ) {
+                const settings =
+                    await getGenerationSettings(
+                        token,
+
+                        snapshot.settingsRevision,
+                    );
+
+                if (
+                    settings.dictionaryId !==
+                    snapshot.dictionaryId
+                ) {
+                    throw new AppError(
+                        'CORRECTION_PREVIEW_STALE',
+                    );
+                }
+
+                dictionaryResult = {
+                    dictionaryId:
+                        session.speechConfig.dictionaryId,
+
+                    versionId:
+                        session.speechConfig.dictionaryVersionId,
+                };
+            }
+
             if (!dictionaryResult) {
                 dictionaryResult = await runStep(
                     session,
@@ -317,6 +363,14 @@ export function applyCorrection(
 
                 dictionaryVersionId:
                     appliedDictionary.versionId,
+
+                contextualPronunciations:
+                    mergePronunciations(
+                        session.speechConfig
+                            .contextualPronunciations,
+
+                        proposal.contextualRules,
+                    ),
             });
 
             const speechConfig = config;
@@ -338,15 +392,30 @@ export function applyCorrection(
                     );
                 }
 
-                if (
-                    settings.dictionaryId !==
-                    appliedDictionary.dictionaryId ||
-                    settings.dictionaryVersionId !==
-                    appliedDictionary.versionId
-                ) {
-                    throw new AppError(
-                        'DICTIONARY_VERSION_CONFLICT',
-                    );
+                if (hasGeneralCorrections) {
+                    if (
+                        settings.dictionaryId !==
+                        appliedDictionary.dictionaryId ||
+
+                        settings.dictionaryVersionId !==
+                        appliedDictionary.versionId
+                    ) {
+                        throw new AppError(
+                            'DICTIONARY_VERSION_CONFLICT',
+                        );
+                    }
+                } else {
+                    if (
+                        settings.dictionaryId !==
+                        snapshot.dictionaryId ||
+
+                        settings.revision !==
+                        snapshot.settingsRevision
+                    ) {
+                        throw new AppError(
+                            'CORRECTION_PREVIEW_STALE',
+                        );
+                    }
                 }
 
                 return settings;
@@ -416,8 +485,11 @@ export function applyCorrection(
                             await synthesizeSpeech({
                                 apiKey,
 
-                                text:
-                                    sentence.taggedText,
+                                text: applyPronunciationContext(
+                                    sentence,
+
+                                    speechConfig.contextualPronunciations,
+                                ),
 
                                 config:
                                     speechConfig,
@@ -527,6 +599,38 @@ export function applyCorrection(
                         candidate,
                         proposal,
                     );
+
+                    signal.throwIfAborted();
+
+                    if (proposal.contextualRules.length) {
+                        await withAccountLock(
+                            ownerId,
+
+                            async () => {
+                                await currentSettings();
+
+                                signal.throwIfAborted();
+
+                                resolveSnapshot(
+                                    session,
+
+                                    input,
+                                );
+
+                                await savePronunciations(
+                                    ownerId,
+
+                                    hasGeneralCorrections
+                                        ? appliedDictionary.dictionaryId
+                                        : snapshot.dictionaryId,
+
+                                    speechConfig.voiceId,
+
+                                    proposal.contextualRules,
+                                );
+                            },
+                        );
+                    }
 
                     signal.throwIfAborted();
 

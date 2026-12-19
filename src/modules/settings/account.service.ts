@@ -32,6 +32,10 @@ import {
     findPendingDeletions,
 } from '../users/user.repository.ts';
 
+import {
+    deletePronunciations,
+} from '../corrections/pronunciation.repository.ts';
+
 const RECENT_LOGIN_MS =
     5 * 60 * 1000;
 
@@ -49,6 +53,8 @@ async function cleanupAccount(
     clearRecordingPlayback(userId);
 
     await revokeAllLoginSessions(userId);
+
+    await deletePronunciations(userId);
 
     await deleteSettings(userId);
 

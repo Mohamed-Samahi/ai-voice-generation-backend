@@ -69,6 +69,12 @@ export async function proposePronunciations(
 
                         previousAliases:
                             target.previousAliases,
+
+                        readingMode:
+                            target.readingMode,
+
+                        existingVariants:
+                            target.existingVariants,
                     }),
                 ),
         }),

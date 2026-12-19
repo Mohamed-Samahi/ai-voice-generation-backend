@@ -54,6 +54,18 @@ import {
     saveApprovedHistory,
 } from '../recordings/recording.save.ts';
 
+import {
+    getPronunciations,
+} from '../corrections/pronunciation.repository.ts';
+
+import {
+    applyPronunciationContext,
+} from '../corrections/pronunciation-context.ts';
+
+import {
+    getSessionOwnerId,
+} from '../sessions/session.store.ts';
+
 export async function getAvailableVoices(
     userId: string,
 ) {
@@ -91,6 +103,8 @@ async function resolveSpeechConfig(
     apiKey: string,
 
     signal: AbortSignal,
+
+    userId: string,
 ): Promise<SpeechConfig> {
     if (session.speechConfig) {
         return session.speechConfig;
@@ -123,6 +137,17 @@ async function resolveSpeechConfig(
             ? null
             : dictionary;
 
+    const contextualPronunciations =
+        await getPronunciations(
+            userId,
+
+            snapshot.dictionaryId,
+
+            snapshot.voice.id,
+        );
+
+    signal.throwIfAborted();
+
     const config: SpeechConfig = {
         voiceId:
             snapshot.voice.id,
@@ -139,6 +164,8 @@ async function resolveSpeechConfig(
 
         dictionaryVersionId:
             activeDictionary?.versionId ?? null,
+
+        contextualPronunciations,
     };
 
     session.speechConfig =
@@ -181,6 +208,8 @@ export function generateAudio(
                     apiKey,
 
                     signal,
+
+                    getSessionOwnerId(token),
                 );
 
             const previousRequestIds =
@@ -200,7 +229,11 @@ export function generateAudio(
             return synthesizeSpeech({
                 apiKey,
 
-                text: sentence.taggedText,
+                text: applyPronunciationContext(
+                    sentence,
+
+                    config.contextualPronunciations,
+                ),
 
                 config,
 

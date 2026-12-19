@@ -73,6 +73,10 @@ import {
     proposePronunciations,
 } from './correction.ai.ts';
 
+import {
+    dictionaryKey,
+} from '../dictionaries/dictionary.match.ts';
+
 function assertReviewable(
     token: string,
 
@@ -176,6 +180,9 @@ export function previewCorrection(
                     session.sentences,
 
                     body.wordIds,
+
+                    session.speechConfig
+                        ?.contextualPronunciations,
                 );
 
             /**
@@ -352,6 +359,12 @@ async function prepareCorrectionContext(
     );
 
     for (const target of selection.targets) {
+        if (target.existingVariants) {
+            // The contextual pronunciation was used
+            // instead of the generic dictionary rule.
+            continue;
+        }
+
         const match = matchDictionaryWord(
             index,
 
@@ -415,7 +428,30 @@ function proposalResponse(
 
         pronunciationRuleCount:
             proposal.dictionaryUpdate
-                .corrections.length,
+                .corrections.length +
+            proposal.contextualRules.length,
+
+        corrections: proposal.aliases.map(
+            item => ({
+                wordId: item.wordId,
+
+                sentenceId: item.sentenceId,
+
+                originalWord: item.originalWord,
+
+                alias: item.alias,
+
+                type: item.contextual
+                    ? 'contextual'
+                    : 'general',
+
+                ...(item.contextual && {
+                    waqf: item.contextual.waqf,
+
+                    wasl: item.contextual.wasl,
+                }),
+            }),
+        ),
 
         affectedSentenceIds:
             snapshot.selection.sentenceIds,
@@ -576,30 +612,44 @@ export function confirmCorrection(
 
                     signal.throwIfAborted();
 
-                    const corrections =
-                        aliases.map(alias => ({
-                            text:
-                                alias.originalWord,
+                    const corrections = aliases
+                        .filter(alias => !alias.contextual)
+                        .map(alias => ({
+                            text: alias.originalWord,
 
-                            alias:
-                                alias.alias,
+                            alias: alias.alias,
                         }));
 
-                    /**
-                     * Reuse Phase 11 validation
-                     * and deduplication rules.
-                     *
-                     * No dictionary mutation occurs.
-                     */
-                    const plan =
-                        planDictionaryMutations(
+                    const contextualRules = [
+                        ...new Map(
+                            aliases.flatMap(alias =>
+                                alias.contextual
+                                    ? [[
+                                        dictionaryKey(
+                                            alias.originalWord,
+                                        ),
+
+                                        alias.contextual,
+                                    ] as const]
+                                    : [],
+                            ),
+                        ).values(),
+                    ];
+
+                    const plan = corrections.length
+                        ? planDictionaryMutations(
                             [],
 
                             corrections,
-                        );
+                        )
+                        : {
+                            mutations: [],
+                        };
 
                     return {
                         aliases,
+
+                        contextualRules,
 
                         dictionaryUpdate: {
                             credentialVersion:

@@ -16,11 +16,21 @@ import type {
 export const correctionOutputSchema =
     z.strictObject({
         corrections: z.array(
-            z.strictObject({
-                wordId: z.string(),
+            z.union([
+                z.strictObject({
+                    wordId: z.string(),
 
-                alias: z.string(),
-            }),
+                    alias: z.string(),
+                }),
+
+                z.strictObject({
+                    wordId: z.string(),
+
+                    waqf: z.string(),
+
+                    wasl: z.string(),
+                }),
+            ]),
         ),
     });
 
@@ -32,7 +42,7 @@ function validateAlias(
     alias: string,
 ): void {
     const validCharacters =
-        /^[\p{Script=Arabic}\p{Script=Latin}\p{M} '’\-]+$/u;
+        /^[\p{Script=Arabic}\p{Script=Latin}\p{M}ʿʾˤ '’.\-]+$/u;
 
     const invalid =
         alias.length === 0 ||
@@ -50,6 +60,10 @@ function validateAlias(
         /\p{N}/u.test(alias) ||
 
         / {2,}/u.test(alias) ||
+
+        /\.{2,}/u.test(alias) ||
+
+        /(^\.|\.$)/u.test(alias) ||
 
         alias.split(' ').length > 5;
 
@@ -79,10 +93,7 @@ export function validateCorrectionOutput(
     const corrections =
         parsed.data.corrections;
 
-    if (
-        corrections.length !==
-        targets.length
-    ) {
+    if (corrections.length !== targets.length) {
         throw new AppError(
             'CORRECTION_INVALID_OUTPUT',
         );
@@ -96,14 +107,14 @@ export function validateCorrectionOutput(
         ]),
     );
 
-    const aliasesByWord = new Map<
-        string,
-        string
-    >();
-
     const resolved = new Map<
         string,
         ProposedAlias
+    >();
+
+    const consistency = new Map<
+        string,
+        string
     >();
 
     for (const correction of corrections) {
@@ -120,56 +131,104 @@ export function validateCorrectionOutput(
             );
         }
 
-        const alias =
-            correction.alias;
-
-        validateAlias(alias);
-
         const originalKey =
             dictionaryKey(target.text);
+
+        let alias: string;
+
+        let signature: string;
+
+        let contextual:
+            ProposedAlias['contextual'];
+
+        if ('alias' in correction) {
+            if (target.existingVariants) {
+                throw new AppError(
+                    'CORRECTION_CONFLICT',
+                );
+            }
+
+            alias = correction.alias;
+
+            validateAlias(alias);
+
+            signature = JSON.stringify([
+                'general',
+
+                dictionaryKey(alias),
+            ]);
+        } else {
+            validateAlias(correction.waqf);
+
+            validateAlias(correction.wasl);
+
+            if (
+                dictionaryKey(correction.waqf) ===
+                dictionaryKey(correction.wasl)
+            ) {
+                throw new AppError(
+                    'CORRECTION_INVALID_OUTPUT',
+                );
+            }
+
+            contextual = {
+                word: target.text,
+
+                waqf: correction.waqf,
+
+                wasl: correction.wasl,
+            };
+
+            alias = contextual[
+                target.readingMode
+            ];
+
+            signature = JSON.stringify([
+                'contextual',
+
+                dictionaryKey(correction.waqf),
+
+                dictionaryKey(correction.wasl),
+            ]);
+        }
 
         const aliasKey =
             dictionaryKey(alias);
 
-        if (aliasKey === originalKey) {
-            throw new AppError(
-                'CORRECTION_REPEATED_ALIAS',
-            );
-        }
+        if (
+            aliasKey === originalKey ||
 
-        const previouslyAttempted =
             target.previousAliases.some(
                 previous =>
                     dictionaryKey(previous) ===
                     aliasKey,
-            );
-
-        if (previouslyAttempted) {
+            )
+        ) {
             throw new AppError(
                 'CORRECTION_REPEATED_ALIAS',
             );
         }
 
-        const previousAlias =
-            aliasesByWord.get(originalKey);
+        const previous =
+            consistency.get(originalKey);
 
         if (
-            previousAlias !== undefined &&
-            previousAlias !== aliasKey
+            previous !== undefined &&
+            previous !== signature
         ) {
             throw new AppError(
                 'CORRECTION_CONFLICT',
             );
         }
 
-        aliasesByWord.set(
+        consistency.set(
             originalKey,
 
-            aliasKey,
+            signature,
         );
 
         resolved.set(
-            correction.wordId,
+            target.wordId,
 
             {
                 wordId:
@@ -182,21 +241,25 @@ export function validateCorrectionOutput(
                     target.text,
 
                 alias,
+
+                ...(contextual && {
+                    contextual,
+                }),
             },
         );
     }
 
     return targets.map(target => {
-        const correction = resolved.get(
+        const result = resolved.get(
             target.wordId,
         );
 
-        if (!correction) {
+        if (!result) {
             throw new AppError(
                 'CORRECTION_INVALID_OUTPUT',
             );
         }
 
-        return correction;
+        return result;
     });
 }

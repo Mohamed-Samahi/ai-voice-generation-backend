@@ -6,6 +6,10 @@ import {
     elevenLabsRequest,
 } from './elevenlabs.client.ts';
 
+import type {
+    PronunciationMap,
+} from '../../modules/corrections/pronunciation-context.ts';
+
 const MODEL_ID = 'eleven_v4';
 
 const OUTPUT_FORMAT = 'mp3_44100_128';
@@ -20,6 +24,8 @@ export interface SpeechConfig {
     dictionaryId: string | null;
 
     dictionaryVersionId: string | null;
+
+    contextualPronunciations?: PronunciationMap;
 }
 
 export interface SpeechRequest {

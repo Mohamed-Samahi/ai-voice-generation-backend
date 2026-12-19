@@ -16,12 +16,22 @@ import type {
     CorrectionSentence,
 } from './correction.types.ts';
 
+import {
+    getReadingMode,
+} from './pronunciation-context.ts';
+
+import type {
+    PronunciationMap,
+} from './pronunciation-context.ts';
+
 export const MAX_CORRECTION_WORDS = 100;
 
 export function selectCorrectionTargets(
     sentences: readonly ScriptSentence[],
 
     wordIds: readonly string[],
+
+    contextualRules?: PronunciationMap,
 ): CorrectionSelection {
     const selected = new Set(wordIds);
 
@@ -55,9 +65,22 @@ export function selectCorrectionTargets(
             const attempt of
             sentence.correctionAttempts
         ) {
-            const key = dictionaryKey(
-                attempt.originalWord,
+            const attemptedWord = sentence.words.find(
+                word => word.id === attempt.wordId,
             );
+
+            if (!attemptedWord) continue;
+
+            const attemptedMode = getReadingMode(
+                sentence,
+
+                attemptedWord,
+            );
+
+            const key =
+                dictionaryKey(attempt.originalWord) +
+                ':' +
+                attemptedMode;
 
             const aliases =
                 previous.get(key) ??
@@ -104,9 +127,28 @@ export function selectCorrectionTargets(
                 );
             }
 
-            const aliases = previous.get(
-                dictionaryKey(word.text),
+            const readingMode = getReadingMode(
+                sentence,
+
+                word,
             );
+
+            const key = dictionaryKey(word.text);
+
+            const existingVariants =
+                contextualRules?.get(key);
+
+            const aliases = new Set(
+                previous.get(
+                    `${key}:${readingMode}`,
+                ),
+            );
+
+            if (existingVariants) {
+                aliases.add(
+                    existingVariants[readingMode],
+                );
+            }
 
             targets.push({
                 wordId:
@@ -134,6 +176,10 @@ export function selectCorrectionTargets(
                     aliases
                         ? [...aliases]
                         : [],
+
+                readingMode,
+
+                existingVariants,
             });
 
             selected.delete(word.id);

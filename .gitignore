@@ -30,3 +30,6 @@ Thumbs.db
 .claude/
 .windsurf/
 skills-lock.json
+
+dictionary-export.json
+scripts/export-dictionary.mjs

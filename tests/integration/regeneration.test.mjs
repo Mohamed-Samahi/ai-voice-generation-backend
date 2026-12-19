@@ -847,4 +847,89 @@ describe('Selective audio regeneration', () => {
         expect(dictionaryWrite)
             .toHaveBeenCalledTimes(1);
     });
+
+    it('applies contextual corrections without writing conflicting ElevenLabs rules', async () => {
+        const {
+            session,
+            stored,
+        } = await seedRecording(3);
+
+        const preview = await session
+            .post('/corrections/preview')
+            .send({
+                wordIds: ['w0'],
+            })
+            .expect(200);
+
+        gemini.mockImplementationOnce(
+            async () => correctionResponse([
+                {
+                    wordId: 'w0',
+
+                    waqf: 'Alam',
+
+                    wasl: 'Alamun',
+                },
+            ]),
+        );
+
+        const input = {
+            confirmationId:
+                preview.body.confirmationId,
+
+            audioRevision:
+                preview.body.audioRevision,
+        };
+
+        const proposal = await session
+            .post('/corrections/confirm')
+            .send(input)
+            .expect(200);
+
+        expect(proposal.body.corrections[0])
+            .toMatchObject({
+                wordId: 'w0',
+
+                type: 'contextual',
+
+                waqf: 'Alam',
+
+                wasl: 'Alamun',
+            });
+
+        expect(dictionaryWrite)
+            .not.toHaveBeenCalled();
+
+        const result = await session
+            .post('/corrections/apply')
+            .send(input)
+            .expect(200);
+
+        expect(result.body.regeneratedSentences)
+            .toBe(1);
+
+        expect(result.body.unchangedSentences)
+            .toBe(2);
+
+        expect(tts)
+            .toHaveBeenCalledTimes(1);
+
+        expect(tts.mock.calls[0][0].text)
+            .toContain('Alamun');
+
+        expect(dictionaryWrite)
+            .not.toHaveBeenCalled();
+
+        expect(dictionaryCreate)
+            .not.toHaveBeenCalled();
+
+        expect(stored.sentences[0].originalText)
+            .toContain('عَلَمٌ');
+
+        expect(stored.speechConfig.contextualPronunciations.size)
+            .toBe(1);
+
+        expect(stored.audioRevision)
+            .toBe(2);
+    });
 });
