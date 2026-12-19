@@ -277,7 +277,10 @@ export async function runStep<T>(
                 sentence.status = 'failed';
             }
 
-            session.status = 'failed';
+            session.status =
+                step === 'pronunciation_correction'
+                    ? 'reviewing'
+                    : 'failed';
             session.currentStep = null;
 
             const preserved =
@@ -457,4 +460,45 @@ export function retryWorkflow(
             );
         },
     );
+}
+
+/**
+ * Discard only an AI correction checkpoint.
+ *
+ * The previously generated audio remains
+ * available throughout correction recovery.
+ */
+export function discardCorrectionFailure(
+    session: Session,
+): void {
+    if (
+        session.failure?.step !==
+        'pronunciation_correction'
+    ) {
+        return;
+    }
+
+    pending.delete(session);
+
+    session.failure = null;
+
+    session.currentStep = null;
+
+    session.status = 'reviewing';
+
+    publish(session, {
+        stage: 'completed',
+
+        step: null,
+
+        attempt: 0,
+
+        sentenceNumber: null,
+
+        totalSentences:
+            session.sentences.length,
+
+        message:
+            'تم الاحتفاظ بالتسجيل الحالي دون تعديل.',
+    });
 }

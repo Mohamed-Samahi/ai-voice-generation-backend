@@ -259,6 +259,12 @@ export function approveRecording(
         token,
 
         async session => {
+            if (session.correction) {
+                throw new AppError(
+                    'CORRECTION_PENDING',
+                );
+            }
+
             if (
                 !hasFinalAudio(token) ||
                 (

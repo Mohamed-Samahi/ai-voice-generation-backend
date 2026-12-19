@@ -154,6 +154,8 @@ export const createSession = (
         originalText,
         generatedScript: null,
 
+        audioRevision: 0,
+
         sentences: [],
 
         dictionaryVersionId: null,
@@ -327,9 +329,26 @@ export const getSentenceAudio = (
 
 export const saveFinalAudio = (
     token: string,
+
     buffer: Buffer,
 ): void => {
-    saveAudio(token, FINAL_AUDIO_KEY, buffer);
+    const entry = getEntry(token);
+
+    saveAudio(
+        token,
+
+        FINAL_AUDIO_KEY,
+
+        buffer,
+    );
+
+    /**
+     * Advance the revision only after a successful
+     * final recording replacement.
+     */
+    entry.session.audioRevision++;
+
+    delete entry.session.correction;
 };
 
 export const getFinalAudio = (

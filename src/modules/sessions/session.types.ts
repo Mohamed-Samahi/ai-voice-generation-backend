@@ -11,6 +11,10 @@ import type {
     GenerationSnapshot,
 } from '../scripts/generation.types.ts';
 
+import type {
+    CorrectionSnapshot,
+} from '../corrections/correction.types.ts';
+
 export type SessionStatus =
     | 'idle'
     | 'processing'
@@ -108,6 +112,10 @@ export interface Session {
 
     confirmedGeneration?: GenerationSnapshot;
 
+    audioRevision: number;
+
+    correction?: CorrectionSnapshot;
+
     createdAt: Date;
     lastActivityAt: Date;
     expiresAt: Date;
@@ -115,6 +123,8 @@ export interface Session {
 
 export interface SessionResponse {
     sessionId: string;
+
+    audioRevision: number;
 
     status: SessionStatus;
     currentStep: WorkflowStep | null;

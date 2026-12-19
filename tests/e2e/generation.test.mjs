@@ -25,6 +25,10 @@ import {
     previewSession,
     confirmSession,
     geminiResponse,
+    correctionResponse,
+    correctionDictionary,
+    dictionaryWrite,
+    dictionaryCreate,
 } from '../helpers/app.mjs';
 
 let tone;
@@ -721,5 +725,280 @@ describe('Complete narration workflow', () => {
 
         expect(firstSentenceRequests)
             .toHaveLength(1);
+    });
+
+    it('prepares a pronunciation correction while preserving all existing audio clips', async () => {
+        const text =
+            'عَلَمٌ عَلَمٌ.\nعِلْمٌ خَبَرٌ.';
+
+        const session = await preparedSession(
+            text,
+        );
+
+        let requestNumber = 0;
+
+        tts.mockImplementation(async () =>
+            audioResponse(
+                tone,
+
+                `request-${++requestNumber}`,
+            ),
+        );
+
+        await session
+            .post('/audio')
+            .expect(200);
+
+        expect(tts)
+            .toHaveBeenCalledTimes(2);
+
+        const firstClip = await session
+            .get('/audio/s0')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        const secondClip = await session
+            .get('/audio/s1')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        const recording = await session
+            .get('/audio')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        gemini.mockClear();
+
+        dictionary.mockClear();
+
+        const preview = await session
+            .post('/corrections/preview')
+            .send({
+                wordIds: ['w1'],
+            })
+            .expect(200);
+
+        expect(preview.body.affectedSentenceIds)
+            .toEqual(['s0']);
+
+        expect(preview.body.unchangedSentenceCount)
+            .toBe(1);
+
+        expect(preview.body.audioRevision)
+            .toBe(1);
+
+        expect(gemini)
+            .not.toHaveBeenCalled();
+
+        expect(dictionary)
+            .not.toHaveBeenCalled();
+
+        dictionary.mockImplementationOnce(
+            async () => correctionDictionary(),
+        );
+
+        gemini.mockImplementationOnce(
+            async () => correctionResponse([
+                {
+                    wordId: 'w1',
+
+                    alias: 'عَلَمْ',
+                },
+            ]),
+        );
+
+        const confirmed = await session
+            .post('/corrections/confirm')
+            .send({
+                confirmationId:
+                    preview.body.confirmationId,
+
+                audioRevision:
+                    preview.body.audioRevision,
+            })
+            .expect(200);
+
+        expect(confirmed.body.status)
+            .toBe('proposed');
+
+        expect(gemini)
+            .toHaveBeenCalledTimes(1);
+
+        expect(dictionaryWrite)
+            .not.toHaveBeenCalled();
+
+        expect(dictionaryCreate)
+            .not.toHaveBeenCalled();
+
+        expect(tts)
+            .toHaveBeenCalledTimes(2);
+
+        const preservedFirst = await session
+            .get('/audio/s0')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        const preservedSecond = await session
+            .get('/audio/s1')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        const preservedRecording = await session
+            .get('/audio')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        expect(
+            preservedFirst.body.equals(
+                firstClip.body,
+            ),
+        ).toBe(true);
+
+        expect(
+            preservedSecond.body.equals(
+                secondClip.body,
+            ),
+        ).toBe(true);
+
+        expect(
+            preservedRecording.body.equals(
+                recording.body,
+            ),
+        ).toBe(true);
+
+        await session
+            .post('/approve')
+            .expect(409);
+
+        await session
+            .remove('/corrections/preview')
+            .send({
+                confirmationId:
+                    preview.body.confirmationId,
+            })
+            .expect(204);
+
+        await session
+            .post('/approve')
+            .expect(200);
+    });
+
+    it('recovers a failed AI correction without regenerating the original recording', async () => {
+        const session = await preparedSession(
+            'قَدَّرَ اللَّهُ الْخَيْرَ.',
+        );
+
+        tts.mockImplementationOnce(
+            async () => audioResponse(
+                tone,
+
+                'original-request',
+            ),
+        );
+
+        await session
+            .post('/audio')
+            .expect(200);
+
+        gemini.mockClear();
+
+        dictionary.mockImplementation(
+            async () => correctionDictionary(),
+        );
+
+        const preview = await session
+            .post('/corrections/preview')
+            .send({
+                wordIds: ['w0'],
+            })
+            .expect(200);
+
+        gemini.mockImplementationOnce(
+            async () => correctionResponse([
+                {
+                    wordId: 'w9999',
+
+                    alias: 'قَدَّرْ',
+                },
+            ]),
+        );
+
+        const failed = await session
+            .post('/corrections/confirm')
+            .send({
+                confirmationId:
+                    preview.body.confirmationId,
+
+                audioRevision:
+                    preview.body.audioRevision,
+            })
+            .expect(502);
+
+        expect(failed.body.failure.step)
+            .toBe('pronunciation_correction');
+
+        expect(failed.body.failure.recovery)
+            .toBe('review');
+
+        expect(failed.body.message)
+            .toMatch(/\p{Script=Arabic}/u);
+
+        await session
+            .get('/audio')
+            .buffer(true)
+            .parse(parseAudio)
+            .expect(200);
+
+        await session
+            .post('/retry')
+            .send({
+                failureId:
+                    failed.body.failure.id,
+            })
+            .expect(409);
+
+        expect(gemini)
+            .toHaveBeenCalledTimes(1);
+
+        gemini.mockImplementationOnce(
+            async () => correctionResponse([
+                {
+                    wordId: 'w0',
+
+                    alias: 'قَدَّرْ',
+                },
+            ]),
+        );
+
+        const recovered = await session
+            .post('/retry')
+            .send({
+                failureId:
+                    failed.body.failure.id,
+
+                usageChecked: true,
+            })
+            .expect(200);
+
+        expect(recovered.body.status)
+            .toBe('proposed');
+
+        expect(gemini)
+            .toHaveBeenCalledTimes(2);
+
+        expect(tts)
+            .toHaveBeenCalledTimes(1);
+
+        expect(dictionaryWrite)
+            .not.toHaveBeenCalled();
+
+        expect(dictionaryCreate)
+            .not.toHaveBeenCalled();
     });
 });

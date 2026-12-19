@@ -1,0 +1,719 @@
+import {
+    randomUUID,
+} from 'node:crypto';
+
+import {
+    llm,
+} from '../../config/env.ts';
+
+import {
+    AppError,
+} from '../../shared/errors/app-error.ts';
+
+import {
+    getDictionaryWithRules,
+    listDictionaries,
+} from '../../shared/elevenlabs/elevenlabs.resources.ts';
+
+import {
+    hasFinalAudio,
+    runExclusive,
+} from '../sessions/session.store.ts';
+
+import type {
+    Session,
+} from '../sessions/session.types.ts';
+
+import {
+    startWorkflow,
+    runStep,
+    discardCorrectionFailure,
+} from '../workflow/workflow.ts';
+
+import {
+    getGenerationSettings,
+} from '../settings/generation-settings.ts';
+
+import {
+    decryptProviderKey,
+} from '../settings/settings.service.ts';
+
+import {
+    buildDictionaryIndex,
+    matchDictionaryWord,
+} from '../dictionaries/dictionary.match.ts';
+
+import {
+    planDictionaryMutations,
+} from '../dictionaries/dictionary.plan.ts';
+
+import {
+    correctionPreviewSchema,
+} from './correction.schema.ts';
+
+import type {
+    ConfirmCorrectionInput,
+} from './correction.schema.ts';
+
+import type {
+    CorrectionSelection,
+    CorrectionSnapshot,
+    CorrectionProposal,
+} from './correction.types.ts';
+
+import {
+    selectCorrectionTargets,
+} from './correction.selection.ts';
+
+import {
+    correctionSummary,
+} from './correction.summary.ts';
+
+import {
+    proposePronunciations,
+} from './correction.ai.ts';
+
+function assertReviewable(
+    token: string,
+
+    session: Session,
+): void {
+    if (session.status === 'approved') {
+        throw new AppError(
+            'ALREADY_APPROVED',
+        );
+    }
+
+    if (
+        session.status !== 'reviewing' ||
+
+        !hasFinalAudio(token) ||
+
+        !session.audioRevision ||
+
+        !session.sentences.length ||
+
+        session.sentences.some(
+            sentence =>
+                sentence.status !== 'completed',
+        )
+    ) {
+        throw new AppError(
+            'REVIEW_REQUIRED_AUDIO',
+        );
+    }
+}
+
+function assertCurrentCorrection(
+    session: Session,
+
+    confirmationId: string,
+
+    audioRevision: number,
+): CorrectionSnapshot {
+    const snapshot = session.correction;
+
+    if (
+        !snapshot ||
+
+        snapshot.confirmationId !==
+        confirmationId ||
+
+        snapshot.audioRevision !==
+        audioRevision ||
+
+        session.audioRevision !==
+        audioRevision
+    ) {
+        throw new AppError(
+            'CORRECTION_PREVIEW_STALE',
+        );
+    }
+
+    return snapshot;
+}
+
+export function previewCorrection(
+    token: string,
+
+    input: unknown,
+) {
+    return runExclusive(
+        token,
+
+        async (session, signal) => {
+            assertReviewable(
+                token,
+
+                session,
+            );
+
+            if (session.failure) {
+                throw new AppError(
+                    'RETRY_REQUIRED',
+                );
+            }
+
+            if (session.correction?.proposal) {
+                throw new AppError(
+                    'CORRECTION_PENDING',
+                );
+            }
+
+            /**
+             * Editing a selection invalidates
+             * the previous confirmation.
+             */
+            delete session.correction;
+
+            const body =
+                correctionPreviewSchema.parse(
+                    input,
+                );
+
+            const selection =
+                selectCorrectionTargets(
+                    session.sentences,
+
+                    body.wordIds,
+                );
+
+            /**
+             * Database reads only.
+             * No Gemini or ElevenLabs requests.
+             */
+            const settings =
+                await getGenerationSettings(
+                    token,
+                );
+
+            signal.throwIfAborted();
+
+            if (
+                settings.dictionaryCreationPending
+            ) {
+                throw new AppError(
+                    'DICTIONARY_CREATION_PENDING',
+                );
+            }
+
+            const recordingDictionaryId =
+                session.speechConfig
+                    ?.dictionaryId;
+
+            if (
+                recordingDictionaryId &&
+                recordingDictionaryId !==
+                settings.dictionaryId
+            ) {
+                throw new AppError(
+                    'DICTIONARY_VERSION_CONFLICT',
+                );
+            }
+
+            const snapshot: CorrectionSnapshot = {
+                confirmationId:
+                    randomUUID(),
+
+                audioRevision:
+                    session.audioRevision,
+
+                settingsRevision:
+                    settings.revision,
+
+                credentialVersion:
+                    settings.credentialVersion,
+
+                dictionaryId:
+                    settings.dictionaryId,
+
+                dictionaryVersionId:
+                    settings.dictionaryVersionId ??
+                    session.dictionaryVersionId ??
+                    null,
+
+                dictionaryAction:
+                    settings.dictionaryId
+                        ? 'update'
+                        : 'create',
+
+                selection,
+            };
+
+            session.correction = snapshot;
+
+            return correctionSummary(
+                snapshot,
+            );
+        },
+    );
+}
+
+export function dismissCorrection(
+    token: string,
+
+    confirmationId: string,
+) {
+    return runExclusive(
+        token,
+
+        async session => {
+            assertReviewable(
+                token,
+
+                session,
+            );
+
+            assertCurrentCorrection(
+                session,
+
+                confirmationId,
+
+                session.audioRevision,
+            );
+
+            discardCorrectionFailure(
+                session,
+            );
+
+            delete session.correction;
+        },
+    );
+}
+
+/**
+ * Include existing unsuccessful pronunciation
+ * rules in Gemini's linguistic context.
+ *
+ * This operation only reads provider data.
+ */
+async function prepareCorrectionContext(
+    snapshot: CorrectionSnapshot,
+
+    elevenLabsKey: string,
+
+    signal: AbortSignal,
+): Promise<CorrectionSelection> {
+    const selection =
+        structuredClone(
+            snapshot.selection,
+        );
+
+    if (!snapshot.dictionaryId) {
+        const dictionaries =
+            await listDictionaries(
+                elevenLabsKey,
+
+                signal,
+            );
+
+        if (dictionaries.length > 0) {
+            throw new AppError(
+                'DICTIONARY_SELECTION_REQUIRED',
+            );
+        }
+
+        return selection;
+    }
+
+    const dictionary =
+        await getDictionaryWithRules(
+            elevenLabsKey,
+
+            snapshot.dictionaryId,
+
+            signal,
+        );
+
+    if (
+        snapshot.dictionaryVersionId &&
+        dictionary.versionId !==
+        snapshot.dictionaryVersionId
+    ) {
+        throw new AppError(
+            'DICTIONARY_VERSION_CONFLICT',
+        );
+    }
+
+    if (
+        dictionary.permission !== 'admin' &&
+        dictionary.permission !== 'editor'
+    ) {
+        throw new AppError(
+            'DICTIONARY_WRITE_PERMISSION',
+        );
+    }
+
+    snapshot.dictionaryVersionId =
+        dictionary.versionId;
+
+    const index = buildDictionaryIndex(
+        dictionary.rules,
+    );
+
+    for (const target of selection.targets) {
+        const match = matchDictionaryWord(
+            index,
+
+            target.text,
+        );
+
+        if (match.status === 'missing') {
+            continue;
+        }
+
+        if (match.status === 'multiple') {
+            throw new AppError(
+                'DICTIONARY_RULE_CONFLICT',
+            );
+        }
+
+        const rule = match.rules[0];
+
+        if (rule.type !== 'alias') {
+            throw new AppError(
+                'DICTIONARY_RULE_CONFLICT',
+            );
+        }
+
+        const previous = new Set(
+            target.previousAliases,
+        );
+
+        previous.add(rule.alias);
+
+        target.previousAliases = [
+            ...previous,
+        ];
+    }
+
+    return selection;
+}
+
+function proposalResponse(
+    session: Session,
+
+    snapshot: CorrectionSnapshot,
+
+    proposal: CorrectionProposal,
+) {
+    return {
+        sessionId:
+            session.id,
+
+        confirmationId:
+            snapshot.confirmationId,
+
+        audioRevision:
+            snapshot.audioRevision,
+
+        status:
+            'proposed',
+
+        selectedWordCount:
+            snapshot.selection.targets.length,
+
+        pronunciationRuleCount:
+            proposal.dictionaryUpdate
+                .corrections.length,
+
+        affectedSentenceIds:
+            snapshot.selection.sentenceIds,
+
+        unchangedSentenceCount:
+            snapshot.selection.unchangedSentences,
+
+        message:
+            'تم إعداد تصحيحات النطق بنجاح. لم يتم تعديل التسجيل الحالي بعد.',
+    };
+}
+
+export function confirmCorrection(
+    token: string,
+
+    input: ConfirmCorrectionInput,
+) {
+    return startWorkflow(
+        token,
+
+        async (session, signal) => {
+            assertReviewable(
+                token,
+
+                session,
+            );
+
+            const snapshot =
+                assertCurrentCorrection(
+                    session,
+
+                    input.confirmationId,
+
+                    input.audioRevision,
+                );
+
+            if (
+                snapshot.dictionaryAction ===
+                'create' &&
+
+                !input.allowDictionaryCreation
+            ) {
+                throw new AppError(
+                    'DICTIONARY_CREATION_CONFIRMATION',
+                );
+            }
+
+            if (
+                snapshot.allowCreation !==
+                undefined &&
+
+                snapshot.allowCreation !==
+                input.allowDictionaryCreation
+            ) {
+                throw new AppError(
+                    'CORRECTION_PREVIEW_STALE',
+                );
+            }
+
+            /**
+             * A repeated confirmation reuses
+             * the existing Gemini proposal.
+             */
+            if (snapshot.proposal) {
+                return proposalResponse(
+                    session,
+
+                    snapshot,
+
+                    snapshot.proposal,
+                );
+            }
+
+            snapshot.allowCreation =
+                input.allowDictionaryCreation;
+
+            const proposal = await runStep(
+                session,
+
+                signal,
+
+                {
+                    step:
+                        'pronunciation_correction',
+
+                    provider:
+                        llm.provider,
+
+                    nextStatus:
+                        'reviewing',
+                },
+
+                async (): Promise<CorrectionProposal> => {
+                    const settings =
+                        await getGenerationSettings(
+                            token,
+
+                            snapshot.settingsRevision,
+                        );
+
+                    if (
+                        settings.credentialVersion !==
+                        snapshot.credentialVersion ||
+
+                        settings.dictionaryId !==
+                        snapshot.dictionaryId
+                    ) {
+                        throw new AppError(
+                            'CORRECTION_PREVIEW_STALE',
+                        );
+                    }
+
+                    const elevenLabsKey =
+                        decryptProviderKey(
+                            settings,
+
+                            'elevenLabsApiKey',
+                        );
+
+                    const selection =
+                        await prepareCorrectionContext(
+                            snapshot,
+
+                            elevenLabsKey,
+
+                            signal,
+                        );
+
+                    signal.throwIfAborted();
+
+                    const geminiKey =
+                        decryptProviderKey(
+                            settings,
+
+                            'geminiApiKey',
+                        );
+
+                    const aliases =
+                        await proposePronunciations(
+                            selection,
+
+                            geminiKey,
+
+                            signal,
+                        );
+
+                    signal.throwIfAborted();
+
+                    /**
+                     * Revalidate settings after
+                     * the asynchronous AI request.
+                     */
+                    await getGenerationSettings(
+                        token,
+
+                        snapshot.settingsRevision,
+                    );
+
+                    signal.throwIfAborted();
+
+                    const corrections =
+                        aliases.map(alias => ({
+                            text:
+                                alias.originalWord,
+
+                            alias:
+                                alias.alias,
+                        }));
+
+                    /**
+                     * Reuse Phase 11 validation
+                     * and deduplication rules.
+                     *
+                     * No dictionary mutation occurs.
+                     */
+                    const plan =
+                        planDictionaryMutations(
+                            [],
+
+                            corrections,
+                        );
+
+                    return {
+                        aliases,
+
+                        dictionaryUpdate: {
+                            credentialVersion:
+                                snapshot.credentialVersion,
+
+                            dictionaryId:
+                                snapshot.dictionaryId,
+
+                            versionId:
+                                snapshot.dictionaryVersionId,
+
+                            allowCreation:
+                                input.allowDictionaryCreation,
+
+                            corrections:
+                                plan.mutations.map(
+                                    mutation => ({
+                                        text:
+                                            mutation.text,
+
+                                        alias:
+                                            mutation.alias,
+                                    }),
+                                ),
+                        },
+                    };
+                },
+            );
+
+            signal.throwIfAborted();
+
+            snapshot.proposal = proposal;
+
+            return proposalResponse(
+                session,
+
+                snapshot,
+
+                proposal,
+            );
+        },
+    );
+}
+
+/**
+ * Phase 13 will call this only after successfully
+ * committing the corrected audio revision.
+ *
+ * A proposal that was never synthesized must
+ * never be recorded as an attempted pronunciation.
+ */
+export function recordAppliedCorrections(
+    session: Session,
+
+    proposal: CorrectionProposal,
+): void {
+    const sentences = new Map(
+        session.sentences.map(
+            sentence => [
+                sentence.id,
+
+                sentence,
+            ],
+        ),
+    );
+
+    for (const alias of proposal.aliases) {
+        const sentence = sentences.get(
+            alias.sentenceId,
+        );
+
+        const word = sentence?.words.find(
+            item => item.id === alias.wordId,
+        );
+
+        if (
+            !sentence ||
+            !word ||
+            word.text !== alias.originalWord
+        ) {
+            throw new AppError(
+                'CORRECTION_PREVIEW_STALE',
+            );
+        }
+    }
+
+    const createdAt = new Date();
+
+    for (const alias of proposal.aliases) {
+        const sentence = sentences.get(
+            alias.sentenceId,
+        )!;
+
+        const alreadyRecorded =
+            sentence.correctionAttempts.some(
+                attempt =>
+                    attempt.wordId === alias.wordId &&
+                    attempt.suggestedPronunciation ===
+                    alias.alias,
+            );
+
+        if (alreadyRecorded) continue;
+
+        sentence.correctionAttempts.push({
+            wordId:
+                alias.wordId,
+
+            originalWord:
+                alias.originalWord,
+
+            suggestedPronunciation:
+                alias.alias,
+
+            createdAt,
+        });
+    }
+}

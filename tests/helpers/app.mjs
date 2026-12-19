@@ -182,6 +182,52 @@ export function geminiResponse(
     });
 }
 
+export function correctionResponse(
+    corrections,
+) {
+    return Response.json({
+        candidates: [
+            {
+                finishReason: 'STOP',
+
+                content: {
+                    parts: [
+                        {
+                            text: JSON.stringify({
+                                corrections,
+                            }),
+                        },
+                    ],
+                },
+            },
+        ],
+    });
+}
+
+export function correctionDictionary(
+    rules = [],
+    overrides = {},
+) {
+    return Response.json({
+        id: 'dictionary-test',
+
+        name: 'Arabic Dictionary',
+
+        latest_version_id:
+            'version-1',
+
+        latest_version_rules_num:
+            rules.length,
+
+        permission_on_resource:
+            'admin',
+
+        rules,
+
+        ...overrides,
+    });
+}
+
 /**
  * Simulate ElevenLabs audio responses.
  */

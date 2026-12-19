@@ -12,6 +12,9 @@ import {
     getAuth,
 } from '../auth/auth.middleware.ts';
 
+import * as correctionController
+    from '../corrections/correction.controller.ts';
+
 const router = Router();
 
 router.use((_req, res, next) => {
@@ -123,6 +126,24 @@ router.get(
     '/current/download',
 
     audioController.download,
+);
+
+router.post(
+    '/current/corrections/preview',
+
+    correctionController.preview,
+);
+
+router.delete(
+    '/current/corrections/preview',
+
+    correctionController.dismiss,
+);
+
+router.post(
+    '/current/corrections/confirm',
+
+    correctionController.confirm,
 );
 
 export default router;

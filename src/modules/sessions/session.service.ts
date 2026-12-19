@@ -22,6 +22,9 @@ const toSessionResponse = (
 ): SessionResponse => ({
     sessionId: session.id,
 
+    audioRevision:
+        session.audioRevision,
+
     status: session.status,
     currentStep: session.currentStep,
 
