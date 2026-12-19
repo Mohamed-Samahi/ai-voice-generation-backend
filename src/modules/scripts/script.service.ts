@@ -21,8 +21,11 @@ import {
 
 import {
     indexScript,
-    renderScript,
 } from './script.text.ts';
+
+import {
+    prepareNarration,
+} from './script.preparation.ts';
 
 import {
     planTags,
@@ -59,6 +62,7 @@ const toResponse = (
 
 export function prepareScript(
     token: string,
+
     confirmationId: string,
 ) {
     return startWorkflow(
@@ -76,8 +80,7 @@ export function prepareScript(
                     signal,
                 );
 
-            // Repeated confirmation returns the
-            // existing prepared script.
+            // Avoid repeating paid AI preparation.
             if (
                 session.generatedScript !== null
             ) {
@@ -116,6 +119,12 @@ export function prepareScript(
 
                     signal.throwIfAborted();
 
+                    /**
+                     * One Gemini request handles
+                     * content classification,
+                     * Tashkeel, conjunctions
+                     * and delivery tags.
+                     */
                     const plan = await planTags(
                         indexed,
 
@@ -128,8 +137,8 @@ export function prepareScript(
 
                     signal.throwIfAborted();
 
-                    const generated =
-                        renderScript(
+                    const prepared =
+                        prepareNarration(
                             snapshot.originalText,
 
                             indexed,
@@ -139,11 +148,18 @@ export function prepareScript(
                             snapshot.narration,
                         );
 
+                    signal.throwIfAborted();
+
+                    /**
+                     * Commit only after every
+                     * linguistic and structural
+                     * validation has passed.
+                     */
                     session.sentences =
-                        indexed;
+                        prepared.sentences;
 
                     session.generatedScript =
-                        generated;
+                        prepared.generatedScript;
                 },
             );
 

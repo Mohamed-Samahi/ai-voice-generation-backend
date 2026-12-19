@@ -166,6 +166,8 @@ export function geminiResponse(
             tag: 'calm',
         },
     ],
+
+    decisions = {},
 ) {
     return Response.json({
         candidates: [
@@ -177,6 +179,18 @@ export function geminiResponse(
                         {
                             text: JSON.stringify({
                                 placements,
+
+                                excludedSentenceIds: [],
+
+                                commentarySentenceIds: [],
+
+                                protectedWordIds: [],
+
+                                tashkeelAdjustments: [],
+
+                                conjunctionWordIds: [],
+
+                                ...decisions,
                             }),
                         },
                     ],

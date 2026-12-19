@@ -27,6 +27,21 @@ export interface TagPlan {
     }[];
 }
 
+export interface NarrationPlan extends TagPlan {
+    excludedSentenceIds: string[];
+
+    commentarySentenceIds: string[];
+
+    protectedWordIds: string[];
+
+    tashkeelAdjustments: {
+        wordId: string;
+        text: string;
+    }[];
+
+    conjunctionWordIds: string[];
+}
+
 function createTagPlanSchema(
     narration: EffectiveNarration,
 ) {
@@ -42,15 +57,38 @@ function createTagPlanSchema(
                 tag: z.enum(ids),
             }),
         ),
+
+        excludedSentenceIds:
+            z.array(z.string()),
+
+        commentarySentenceIds:
+            z.array(z.string()),
+
+        protectedWordIds:
+            z.array(z.string()),
+
+        tashkeelAdjustments: z.array(
+            z.strictObject({
+                wordId: z.string(),
+
+                text: z.string(),
+            }),
+        ),
+
+        conjunctionWordIds:
+            z.array(z.string()),
     });
 }
 
 export async function planTags(
     sentences: ScriptSentence[],
+
     narration: EffectiveNarration,
+
     apiKey: string,
+
     signal: AbortSignal,
-): Promise<TagPlan> {
+): Promise<NarrationPlan> {
     const style =
         DELIVERY_STYLES[
         narration.deliveryStyle
@@ -75,17 +113,19 @@ export async function planTags(
 
             'The catalog contains approved tag IDs and their delivery labels.',
 
-            'Return tag IDs only. Never return arbitrary tag text.',
+            'Return tag IDs only inside placements. Never return arbitrary tag text.',
+
+            'Each sentence has an id, text and words.',
 
             'Each word is represented as [wordId, originalText].',
 
             'Place tags before existing word IDs.',
 
-            'Use each word ID at most once.',
+            'Use each word ID at most once within placements.',
 
-            'Start with a delivery tag on w0.',
+            'Start with a delivery tag on the first retained word.',
 
-            'Never place a pause on w0.',
+            'Never start the narration with a pause.',
 
             'Every requiredTagId must appear at least once.',
 
@@ -95,9 +135,9 @@ export async function planTags(
 
             'Use supporting tags sparingly.',
 
-            'Do not introduce whispering or abrupt emotional changes.',
+            'Never reproduce complete source sentences.',
 
-            'Never reproduce, rewrite or translate the source text.',
+            'Tashkeel adjustments must contain individual words only.',
         ].join('\n'),
 
         input: JSON.stringify({
@@ -109,6 +149,9 @@ export async function planTags(
 
             sentences: sentences.map(
                 sentence => ({
+                    id:
+                        sentence.id,
+
                     text:
                         sentence.originalText,
 

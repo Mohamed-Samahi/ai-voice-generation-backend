@@ -31,6 +31,10 @@ import {
     dictionaryCreate,
 } from '../helpers/app.mjs';
 
+import {
+    indexScript,
+} from '../../src/modules/scripts/script.text.ts';
+
 let tone;
 
 beforeAll(() => {
@@ -1000,5 +1004,213 @@ describe('Complete narration workflow', () => {
 
         expect(dictionaryCreate)
             .not.toHaveBeenCalled();
+    });
+});
+
+describe('Religious narration preparation', () => {
+    it('sends only the prepared narration to ElevenLabs', async () => {
+        const text = [
+            'الْأَمَانَةُ!',
+            'عَنْ عَدِيِّ بْنِ عَمِيرَةَ، قَالَ:',
+            '«مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ».',
+            'رَوَاهُ مُسْلِمٌ (١٨٣٣).',
+            'مِخْيَطًا: إِبْرَةٌ.',
+            'الأمانة عظيمة.',
+            'قَالَ وَكَتَبَ.',
+        ].join('\n');
+
+        const indexed = indexScript(text);
+
+        const excluded = indexed.filter(
+            sentence =>
+                /رَوَاهُ|مِخْيَطًا:/u
+                    .test(sentence.originalText),
+        );
+
+        const commentary = indexed.find(
+            sentence =>
+                sentence.originalText.includes(
+                    'الأمانة عظيمة',
+                ),
+        );
+
+        const conjunction = indexed
+            .flatMap(sentence => sentence.words)
+            .find(word => word.text === 'وَكَتَبَ');
+
+        expect(excluded).toHaveLength(2);
+
+        expect(commentary).toBeDefined();
+
+        expect(conjunction).toBeDefined();
+
+        gemini.mockImplementationOnce(
+            async () => geminiResponse(
+                [
+                    {
+                        wordId: 'w0',
+                        tag: 'calm',
+                    },
+                ],
+                {
+                    excludedSentenceIds:
+                        excluded.map(
+                            sentence => sentence.id,
+                        ),
+
+                    commentarySentenceIds: [
+                        commentary.id,
+                    ],
+
+                    tashkeelAdjustments: [
+                        {
+                            wordId:
+                                commentary.words[0].id,
+
+                            text:
+                                'الْأَمَانَةُ',
+                        },
+                        {
+                            wordId:
+                                commentary.words[1].id,
+
+                            text:
+                                'عَظِيمَةٌ',
+                        },
+                    ],
+
+                    conjunctionWordIds: [
+                        conjunction.id,
+                    ],
+                },
+            ),
+        );
+
+        let requestNumber = 0;
+
+        tts.mockImplementation(async () => {
+            requestNumber++;
+
+            return audioResponse(
+                tone,
+
+                `religious-${requestNumber}`,
+            );
+        });
+
+        const session = await createSession(text);
+
+        const preview = await previewSession(
+            session,
+        );
+
+        const prepared = await confirmSession(
+            session,
+
+            preview.confirmationId,
+        ).expect(200);
+
+        expect(prepared.body.generatedScript)
+            .toContain('مَنِ اسْتَعْمَلْنَاهُ');
+
+        expect(prepared.body.generatedScript)
+            .toContain('الْأَمَانَةُ عَظِيمَةٌ');
+
+        expect(prepared.body.generatedScript)
+            .toContain('وَ كَتَبَ');
+
+        expect(prepared.body.generatedScript)
+            .not.toContain('رَوَاهُ');
+
+        expect(prepared.body.generatedScript)
+            .not.toContain('مِخْيَطًا:');
+
+        await session
+            .post('/audio')
+            .expect(200);
+
+        const spokenText = tts.mock.calls
+            .map(([body]) => body.text)
+            .join('\n');
+
+        expect(spokenText)
+            .toContain('عَنْ عَدِيِّ');
+
+        expect(spokenText)
+            .toContain('مَنِ اسْتَعْمَلْنَاهُ');
+
+        expect(spokenText)
+            .toContain('الْأَمَانَةُ عَظِيمَةٌ');
+
+        expect(spokenText)
+            .toContain('وَ كَتَبَ');
+
+        expect(spokenText)
+            .not.toContain('رَوَاهُ');
+
+        expect(spokenText)
+            .not.toContain('١٨٣٣');
+
+        expect(spokenText)
+            .not.toContain('مِخْيَطًا:');
+
+        expect(gemini)
+            .toHaveBeenCalledTimes(1);
+
+        expect(tts)
+            .toHaveBeenCalledTimes(
+                prepared.body.sentences.length,
+            );
+    });
+
+    it('blocks synthesis when Gemini modifies protected Hadeeth', async () => {
+        const text =
+            '«مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ».';
+
+        const session = await createSession(text);
+
+        const preview = await previewSession(
+            session,
+        );
+
+        gemini.mockImplementationOnce(
+            async () => geminiResponse(
+                [
+                    {
+                        wordId: 'w0',
+                        tag: 'calm',
+                    },
+                ],
+                {
+                    commentarySentenceIds: ['s0'],
+
+                    tashkeelAdjustments: [
+                        {
+                            wordId: 'w0',
+                            text: 'مَنْ',
+                        },
+                    ],
+                },
+            ),
+        );
+
+        const response = await confirmSession(
+            session,
+
+            preview.confirmationId,
+        ).expect(502);
+
+        expect(response.body.code)
+            .toBe('INVALID_OUTPUT');
+
+        expect(response.body.message)
+            .toMatch(/\p{Script=Arabic}/u);
+
+        expect(tts)
+            .not.toHaveBeenCalled();
+
+        await session
+            .post('/audio')
+            .expect(409);
     });
 });

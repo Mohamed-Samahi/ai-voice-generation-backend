@@ -13,7 +13,8 @@
     "test:integration": "vitest run tests/integration",
     "test:e2e": "vitest run tests/e2e",
     "test:live": "node --env-file=.env.live-test scripts/check-elevenlabs-live.mjs",
-    "test:deployment": "node --env-file=.env.deployment scripts/check-deployment.mjs"
+    "test:deployment": "node --env-file=.env.deployment scripts/check-deployment.mjs",
+    "test:deployment:auth": "node --env-file=.env --env-file=.env.deployment scripts/check-auth-deployment.mjs"
   },
   "keywords": [],
   "author": "",
