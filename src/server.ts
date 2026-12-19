@@ -192,7 +192,12 @@ const startServer = async (): Promise<void> => {
 
     const listening = once(server, 'listening');
 
-    server.listen(env.PORT, '127.0.0.1');
+    const host =
+        env.NODE_ENV === 'production'
+            ? '0.0.0.0'
+            : '127.0.0.1';
+
+    server.listen(env.PORT, host);
 
     await listening;
 
