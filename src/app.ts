@@ -74,6 +74,7 @@ app.use(cors({
         'Content-Type',
         'X-App-Request',
         'X-Session-Token',
+        'X-Expected-User',
         'Range',
     ],
 

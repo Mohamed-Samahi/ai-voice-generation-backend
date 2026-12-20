@@ -120,6 +120,15 @@ export const requireAuth: RequestHandler =
             );
         }
 
+        const expectedUser = req.get('X-Expected-User');
+
+        if (
+            expectedUser !== undefined &&
+            expectedUser !== encodeURIComponent(user._id)
+        ) {
+            throw new AppError('AUTH_EXPIRED');
+        }
+
         authenticatedRequests.set(req, {
             user,
 

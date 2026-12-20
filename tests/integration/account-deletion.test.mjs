@@ -377,4 +377,28 @@ describe('Account deletion', () => {
                 .readyForGeneration,
         ).toBe(true);
     });
+
+    it('rejects deletion initiated from a stale account view', async () => {
+        const response = await api
+            .delete(endpoint)
+            .set('X-Expected-User', 'another-account')
+            .send({
+                confirmation: 'DELETE',
+            })
+            .expect(401);
+
+        expect(response.body.code).toBe('AUTH_EXPIRED');
+
+        await api
+            .get(`${BASE}/auth/me`)
+            .expect(200);
+
+        const user = await db
+            .collection('users')
+            .findOne({
+                _id: currentUserId,
+            });
+
+        expect(user).not.toBeNull();
+    });
 });
