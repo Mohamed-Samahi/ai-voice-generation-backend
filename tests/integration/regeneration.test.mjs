@@ -126,6 +126,21 @@ describe('Selective audio regeneration', () => {
             ],
             expected: 3,
         },
+        {
+            name: 'five words across two of eighteen sentences',
+
+            count: 18,
+
+            ids: [
+                'w0',
+                'w1',
+                'w2',
+                'w8',
+                'w9',
+            ],
+
+            expected: 2,
+        },
     ])(
         'regenerates only affected clips for $name',
 
