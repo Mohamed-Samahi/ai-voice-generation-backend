@@ -11,6 +11,7 @@ import type {
 
 import {
     SCRIPT_TAGGING_PROMPT,
+    REVIEWED_NARRATION_PROMPT,
 } from './script.prompt.ts';
 
 import {
@@ -103,13 +104,67 @@ export async function planTags(
     const protection =
         getNarrationProtection(sentences, sections);
 
+    const input = JSON.stringify({
+        readOnlyWordIds: [
+            ...protection.readOnlyWordIds,
+        ],
+
+        allowTashkeelEditing:
+            protection.allowTashkeelEditing,
+
+        catalog:
+            narration.catalog,
+
+        requiredTagIds:
+            narration.requiredTagIds,
+
+        sentences: sentences.map(
+            sentence => ({
+                section: protection.roles.get(sentence.id),
+                id:
+                    sentence.id,
+
+                text:
+                    sentence.originalText,
+
+                words: sentence.words.map(
+                    word => [
+                        word.id,
+                        word.text,
+                    ],
+                ),
+            }),
+        ),
+    });
+
+    const schema = createTagPlanSchema(narration);
+    if (sections) {
+        // Classification is already known. Do not ask the model to copy
+        // sentence IDs back, or trust exclusions from an older response.
+        const { placements, protectedWordIds, tashkeelAdjustments, conjunctionWordIds } = schema.shape;
+        const decisions = await generateJson({
+            apiKey,
+            signal,
+            input,
+            schema: z.object({ placements, protectedWordIds, tashkeelAdjustments, conjunctionWordIds }),
+            instructions: [REVIEWED_NARRATION_PROMPT, style.instruction].join('\n'),
+        });
+        return {
+            ...decisions,
+            excludedSentenceIds: [],
+            commentarySentenceIds: sentences
+                .filter(sentence => protection.roles.get(sentence.id) === 'commentary')
+                .map(sentence => sentence.id),
+        };
+    }
+
     return generateJson({
         apiKey,
 
         signal,
 
-        schema:
-            createTagPlanSchema(narration),
+        schema,
+        input,
 
         instructions: [
             SCRIPT_TAGGING_PROMPT,
@@ -194,38 +249,5 @@ export async function planTags(
 
             'When no changes are necessary for a category, return an empty array for that category.',
         ].join('\n'),
-
-        input: JSON.stringify({
-            readOnlyWordIds: [
-                ...protection.readOnlyWordIds,
-            ],
-
-            allowTashkeelEditing:
-                protection.allowTashkeelEditing,
-
-            catalog:
-                narration.catalog,
-
-            requiredTagIds:
-                narration.requiredTagIds,
-
-            sentences: sentences.map(
-                sentence => ({
-                    section: protection.roles.get(sentence.id),
-                    id:
-                        sentence.id,
-
-                    text:
-                        sentence.originalText,
-
-                    words: sentence.words.map(
-                        word => [
-                            word.id,
-                            word.text,
-                        ],
-                    ),
-                }),
-            ),
-        }),
     });
 }

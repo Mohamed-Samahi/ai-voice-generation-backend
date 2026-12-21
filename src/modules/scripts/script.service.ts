@@ -1,3 +1,7 @@
+import { AppError, InvalidOutputError, type InvalidOutputReason } from '../../shared/errors/app-error.ts';
+import { logger } from '../../shared/logger/logger.ts';
+import type { GenerationSnapshot } from './generation.types.ts';
+
 import {
     llm,
 } from '../../config/env.ts';
@@ -9,6 +13,7 @@ import {
 
 import type {
     Session,
+    ScriptSentence,
 } from '../sessions/session.types.ts';
 
 import {
@@ -29,11 +34,73 @@ import {
 
 import {
     planTags,
+    type NarrationPlan,
 } from './script.ai.ts';
 
 import {
     confirmGeneration,
 } from './generation-preview.service.ts';
+
+// Only recover from a rejected *suggestion* for an already reviewed draft.
+// Safety blocks, provider failures and local integrity checks still stop the workflow.
+const recoverable = new Set<InvalidOutputReason | 'TAG_REQUIRED_MISSING'>([
+    'TAG_REQUIRED_MISSING',
+    'GEMINI_INVALID_JSON', 'GEMINI_SCHEMA_MISMATCH', 'GEMINI_EMPTY_OUTPUT',
+    'GEMINI_MAX_TOKENS', 'UNKNOWN_IDENTIFIER', 'DUPLICATE_IDENTIFIER',
+    'INVALID_ADJUSTMENT_ID', 'INVALID_TASHKEEL', 'CONFLICTING_TASHKEEL',
+    'INVALID_CONJUNCTION', 'EMPTY_CONJUNCTION', 'INVALID_TAG_TARGET',
+    'INVALID_TAG_PLACEMENT', 'MISSING_OPENING_TAG', 'OPENING_PAUSE',
+]);
+
+function localPlan(sentences: ScriptSentence[], { narration }: GenerationSnapshot): NarrationPlan {
+    const required = narration.requiredTagIds;
+    const styleTag = {
+        auto: 'calm', calm: 'calm', balanced: 'measured',
+        emotional: 'emotional', energetic: 'firm',
+    }[narration.deliveryStyle];
+    const opening = required.find(id => id !== 'pause') ?? styleTag;
+    const tags = [opening, ...required.filter(id => id !== opening)];
+    // Prefer sentence boundaries. Preview has already checked capacity.
+    const targets = [
+        ...sentences.map(sentence => sentence.words[0]),
+        ...sentences.flatMap(sentence => sentence.words.slice(1)),
+    ];
+    return {
+        placements: tags.map((tag, index) => ({ tag, wordId: targets[index].id })),
+        excludedSentenceIds: [],
+        commentarySentenceIds: [],
+        protectedWordIds: [],
+        tashkeelAdjustments: [],
+        conjunctionWordIds: [],
+    };
+}
+
+async function prepareReviewedScript(
+    snapshot: GenerationSnapshot, apiKey: string, signal: AbortSignal,
+) {
+    const { originalText, narration, sections } = snapshot;
+    const indexed = indexScript(originalText);
+    const render = (plan: NarrationPlan) =>
+        prepareNarration(originalText, indexed, plan, narration, sections);
+    try {
+        const plan = await planTags(indexed, narration, apiKey, signal, sections);
+        signal.throwIfAborted();
+        return { ...render(plan), notice: undefined };
+    } catch (error) {
+        signal.throwIfAborted();
+        const reason = error instanceof InvalidOutputError ? error.reason
+            : error instanceof AppError && error.code === 'TAG_REQUIRED_MISSING' ? error.code
+            : undefined;
+        if (!sections || !reason || !recoverable.has(reason)) {
+            throw error;
+        }
+        logger.warn('Using reviewed narration with local delivery tags', { reason });
+        return {
+            ...render(localPlan(indexed, snapshot)),
+            notice: 'تعذّر تطبيق اقتراحات Gemini. استُخدم النص الذي راجعته بتشكيله الأصلي مع توجيهات إلقاء أساسية.',
+        };
+    }
+}
 
 const toResponse = (
     session: Session,
@@ -41,6 +108,7 @@ const toResponse = (
     sessionId: session.id,
 
     status: session.status,
+    preparationNotice: session.preparationNotice,
 
     generatedScript:
         session.generatedScript,
@@ -101,10 +169,6 @@ export function prepareScript(
                 },
 
                 async () => {
-                    const indexed = indexScript(
-                        snapshot.originalText,
-                    );
-
                     const settings =
                         await getGenerationSettings(
                             token,
@@ -119,37 +183,7 @@ export function prepareScript(
 
                     signal.throwIfAborted();
 
-                    /**
-                     * One Gemini request handles
-                     * content classification,
-                     * Tashkeel, conjunctions
-                     * and delivery tags.
-                     */
-                    const plan = await planTags(
-                        indexed,
-
-                        snapshot.narration,
-
-                        apiKey,
-
-                        signal,
-                        snapshot.sections,
-                    );
-
-                    signal.throwIfAborted();
-
-                    const prepared =
-                        prepareNarration(
-                            snapshot.originalText,
-
-                            indexed,
-
-                            plan,
-
-                            snapshot.narration,
-                            snapshot.sections,
-                        );
-
+                    const prepared = await prepareReviewedScript(snapshot, apiKey, signal);
                     signal.throwIfAborted();
 
                     /**
@@ -157,6 +191,7 @@ export function prepareScript(
                      * linguistic and structural
                      * validation has passed.
                      */
+                    session.preparationNotice = prepared.notice;
                     session.sentences =
                         prepared.sentences;
 

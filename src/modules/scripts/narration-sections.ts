@@ -25,67 +25,94 @@ function searchable(source: string) {
     return { value, offsets };
 }
 
-const chain = /^(?:[٠-٩0-9]+[.)\-–]\s*)?(?:وعن|عن|حدثنا|حدثني|اخبرنا|اخبرني|روي|روى|سمعت|سند الحديث|السند|الاسناد)(?:\s|[:،])/u;
-const prophet = /(?:رسول\s+الله|النبي)(?:\s*[-–—(]?[ \t]{0,3}(?:صلى الله عليه وسلم|ﷺ)\s*[-–—)]?)?(?:[\s،]*(?:انه\s+)?(?:يقول|قال)(?=\s|[:«"“]))?/u;
-const heading = /(?:^|\n)\s*(?:متن الحديث|المتن|نص الحديث|الحديث)\s*[:：]\s*/u;
-const notes = /(?<![\p{L}\p{M}])[(\[]?[ \t]{0,2}(?:رواه|اخرجه|متفق عليه|المصدر|التخريج|معاني الكلمات|شرح المفردات|الترجمة|ترجمة الحديث|ترجمة|معنى الحديث|translation|glossary)(?=[\s:：.)\]]|$)/iu;
-const definition = /(?<=\n|[.!؟] )[ \t]*(?!(?:قال|قالت|قلت|قلنا|قالوا|فقال|فقلت|فقالوا|سئل|فسال|قيل|فقالت|فقلنا|يقول)\s*[:：])[\p{Script=Arabic}]{1,30}[ \t]*[:：][ \t]+/u;
+const heading = /^(?:سند الحديث|السند|الاسناد|متن الحديث|المتن|نص الحديث|الحديث)\s*[:：]\s*/u;
+const chain = /^(?:[٠-٩0-9]+[.)\-–]\s*)?(?:وعن|عن|حدثنا|حدثني|اخبرنا|اخبرني|سمعت)\s/u;
+const citation = /(?<!\p{L})(?:[(\[]\s*)?(?:(?:رواه|اخرجه)\s+(?:مسلم|البخاري|احمد|ابو داود|الترمذي|النسائي|ابن ماجه|مالك|الدارمي|ابن حبان|الحاكم|الطبراني|البيهقي|الشيخان)|متفق\s+عليه)(?=[\s:：.،(\[)\]]|$)/u;
+const translation = /(?<!\p{L})[(\[]?(?:الترجمة|ترجمة الحديث|ترجمة|معاني الكلمات|شرح المفردات|المصدر|التخريج|translation|glossary)(?=\s*[:：]|$)/iu;
+const definition = /^(?!(?:قال|قالت|قلت|قلنا|قالوا|فقال|فقلت|فقالوا|سئل|فسال|قيل|فقالت|فقلنا|يقول|سمعت)\s*[:：])(\p{Script=Arabic}{1,30})\s*[:：]\s+\S/u;
 
-function unclear(): never {
-    throw new AppError('HADEETH_UNCLEAR');
+// Return original slices, including CRLF and the original order of vowel marks.
+// A citation on one line must never discard later narration or commentary.
+function removeNotes(source: string, hadeeth: boolean): string {
+    const seenWords = new Set<string>();
+    const kept: string[] = [];
+    let inQuote = false;
+    let inGlossary = false;
+    let inTranslation = false;
+    for (const line of source.trim().split(/(?<=\n)/u)) {
+        const { value, offsets } = searchable(line);
+        const label = hadeeth && !inQuote ? heading.exec(value.trimStart()) : null;
+        const start = label ? value.indexOf(label[0]) + label[0].length : 0;
+        const body = value.slice(start).trimEnd();
+        if (!inQuote) {
+            if (inTranslation) {
+                if (body.trim() && !label && !/^\s*(?:الشرح|شرح الحديث|التعليق)\s*[:：]/u.test(body)) continue;
+                inTranslation = false;
+            }
+            if (/^\s*(?:الترجمة|ترجمة الحديث|ترجمة|translation)\s*[:：]?$/iu.test(body)) {
+                inTranslation = true;
+                continue;
+            }
+            const glossaryWord = definition.exec(body.trimStart())?.[1];
+            if (glossaryWord && (inGlossary || seenWords.has(glossaryWord))) continue;
+            if (/^(?:معاني الكلمات|شرح المفردات|glossary)\s*(?:[:：]|$)/iu.test(body.trimStart())) {
+                inGlossary = true;
+                continue;
+            }
+            if (body.trim()) inGlossary = false;
+            // A standalone translation may use any non-Arabic script.
+            if (/\p{L}/u.test(body) && !/\p{Script=Arabic}/u.test(body)) continue;
+        }
+
+        // Ignore metadata-like words inside the quotation itself.
+        const visible = body.replace(/[«“»”"]|[^«“»”"]+/gu, part => {
+            if (part === '"' || part === '«' || part === '“' || part === '»' || part === '”') {
+                inQuote = part === '"' ? !inQuote : part === '«' || part === '“';
+                return part;
+            }
+            return inQuote ? ' '.repeat(part.length) : part;
+        });
+        const end = Math.min(
+            citation.exec(visible)?.index ?? Infinity,
+            translation.exec(visible)?.index ?? Infinity,
+            /(?:^|\s)[(\[]?[a-z]{2,}\s+[a-z]/iu.exec(visible)?.index ?? Infinity,
+        );
+        if (hadeeth) {
+            for (const word of body.slice(0, end).matchAll(/\p{Script=Arabic}+/gu)) {
+                seenWords.add(word[0]);
+            }
+        }
+        if (end === Infinity) {
+            kept.push(line.slice(offsets[start]));
+        } else {
+            const retained = line.slice(offsets[start], offsets[start + end]).trimEnd();
+            if (retained) kept.push(retained + (line.match(/\r?\n$/u)?.[0] ?? ''));
+        }
+    }
+    return kept.join('').trim();
 }
 
-export function extractMatn(source: string): string {
-    const raw = source.trim();
-    const { value, offsets } = searchable(raw);
-    const label = heading.exec(value);
-    let start = label ? label.index + label[0].length : 0;
-    const body = value.slice(start);
-    const attribution = prophet.exec(body);
-    const narrated = chain.test(body) ||
-        /^[^\n:]{1,100}\sرضي الله عنه(?:ما|ا)?[،\s]/u.test(body);
-    const prefix = /^(?:قال|يقول|ان)\s+(?:رسول الله|النبي)/u;
-    if (attribution && (narrated || prefix.test(body) ||
-        (attribution.index === 0 && /(?:قال|يقول)$/u.test(attribution[0])))) {
-        start += attribution.index + attribution[0].length;
-    } else if (narrated) {
-        const boundary = /(?:قال(?:ت)?|يقول)\s*[:：]\s*(?!سمعت|حدثنا|اخبرنا)/u.exec(body);
-        if (!boundary) unclear();
-        start += boundary.index + boundary[0].length;
-    }
-    if (start) {
-        start += /^[\s:：،\-–—]*/u.exec(value.slice(start))![0].length;
-    }
-
-    const rest = value.slice(start);
-    let end = rest.length;
-    // A translation or glossary may follow a multi-sentence matn.
-    // Delimiters and marks belonging to the matn must survive the cut.
-    for (const pattern of [notes, definition, /[a-z]{2,}/iu]) {
-        const match = pattern.exec(rest);
-        if (match) end = Math.min(end, match.index);
-    }
-    const matn = raw.slice(offsets[start], offsets[start + end]).trim();
-    const check = searchable(matn).value;
-    // Reject uncertain boundaries instead of sending residual chain text
-    // or a second language to the speech provider.
-    const foreignLetters = Array.from(check).some(character =>
-        /\p{L}/u.test(character) && !/\p{Script=Arabic}/u.test(character),
+export function extractHadeeth(source: string): string {
+    const hadeeth = removeNotes(source, true);
+    const { value } = searchable(hadeeth);
+    const foreign = /(?=\p{L})\P{Script=Arabic}/u.test(value);
+    const arabic = /(?=\p{L})\p{Script=Arabic}/u;
+    // A narrator's name alone is not a complete narration. Never use this
+    // check to select a new starting offset or to reconstruct the text.
+    const introductionOnly = chain.test(value) && (
+        /(?:قالت?|يقول|سمعت)[،.\s:：]*$/u.test(value)
+        || !/(?:قال|يقول|سمعت|[«“":：\n])/u.test(value)
     );
-    if (
-        !/\p{Script=Arabic}/u.test(check) ||
-        !/\p{L}/u.test(check) ||
-        foreignLetters ||
-        chain.test(check) ||
-        /(?:حدثنا|اخبرنا|رضي الله عن|(?:^|\n)عن\s)/u.test(check)
-    ) unclear();
-    return matn;
+    if (!arabic.test(value) || foreign || introductionOnly) {
+        throw new AppError('HADEETH_UNCLEAR');
+    }
+    return hadeeth;
 }
 
 export function prepareSections(input: NarrationSections): NarrationSections {
     return {
         title: input.title.trim(),
-        hadeeth: extractMatn(input.hadeeth),
-        text: input.text.trim(),
+        hadeeth: extractHadeeth(input.hadeeth),
+        text: removeNotes(input.text, false),
     };
 }

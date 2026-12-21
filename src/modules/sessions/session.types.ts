@@ -134,6 +134,7 @@ export interface Session {
     sections?: NarrationSections;
     originalText: string;
     generatedScript: string | null;
+    preparationNotice?: string;
 
     sentences: ScriptSentence[];
 

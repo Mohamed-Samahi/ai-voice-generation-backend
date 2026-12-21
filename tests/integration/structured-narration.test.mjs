@@ -44,12 +44,12 @@ const draft = {
     text: 'الأمانة عظيمة.',
 };
 
-it('sends only the reviewed matn to synthesis and edits only commentary', async () => {
+it('sends the reviewed sanad and matn to synthesis and edits only commentary', async () => {
     const { sessionToken: token } = createSession(draft, 'owner');
     const preview = await previewGeneration(token, {});
-    const matn = 'مَنِ اسْتَعْمَلْنَاهُ.';
-    expect(preview.sections).toEqual({ ...draft, hadeeth: matn });
-    expect(preview.counts.words).toBe(5);
+    const hadeeth = draft.hadeeth.split('\n')[0];
+    expect(preview.sections).toEqual({ ...draft, hadeeth });
+    expect(preview.counts.words).toBe(12);
     expect(generateJson).not.toHaveBeenCalled();
     generateJson.mockResolvedValueOnce({
         placements: [{ wordId: 'w0', tag: 'calm' }],
@@ -60,22 +60,22 @@ it('sends only the reviewed matn to synthesis and edits only commentary', async 
         tashkeelAdjustments: [
             { wordId: 'w0', text: 'عنوان' },
             { wordId: 'w1', text: 'مَنْ' },
-            { wordId: 'w3', text: 'الْأَمَانَةُ' },
+            { wordId: 'w10', text: 'الْأَمَانَةُ' },
         ],
     });
 
     const result = await prepareScript(token, preview.confirmationId);
-    expect(result.generatedScript).toBe('[calm] الْأَمَانَةُ\n' + matn + '\nالْأَمَانَةُ عظيمة.');
+    expect(result.generatedScript).toBe('[calm] الْأَمَانَةُ\n' + hadeeth + '\nالْأَمَانَةُ عظيمة.');
     const payload = JSON.parse(generateJson.mock.calls[0][0].input);
     expect(payload.sentences.map(item => item.section)).toEqual(['title', 'hadeeth', 'commentary']);
-    expect(payload.readOnlyWordIds).toEqual(['w0', 'w1', 'w2']);
-    expect(JSON.stringify(payload)).not.toMatch(/فلان|Translation/u);
+    expect(payload.readOnlyWordIds).toEqual(Array.from({ length: 10 }, (_, i) => 'w' + i));
+    expect(JSON.stringify(payload)).not.toMatch(/Translation/u);
     expect(synthesizeSpeech).not.toHaveBeenCalled();
 
     await generateAudio(token);
     expect(synthesizeSpeech).toHaveBeenCalledTimes(3);
     const calls = synthesizeSpeech.mock.calls.map(([request]) => request);
-    expect(calls[1].text).toBe(matn + '\n');
+    expect(calls[1].text).toBe(hadeeth + '\n');
     expect(calls[1].config.dictionaryId).toBeNull();
     expect(calls[2].config.dictionaryId).toBe('dictionary');
 });

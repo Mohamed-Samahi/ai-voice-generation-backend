@@ -13,6 +13,7 @@ import {
 import {
     api,
     BASE,
+    CURRENT,
     createSession,
     preparedSession,
     gemini,
@@ -1004,6 +1005,110 @@ describe('Complete narration workflow', () => {
 
         expect(dictionaryCreate)
             .not.toHaveBeenCalled();
+    });
+});
+
+describe('Reviewed Hadeeth with narrator and commentary', () => {
+    const sanad = 'عَنْ عَدِيِّ بْنِ عَمِيرَةَ الْكِنْدِيِّ رَضِيَ اللَّهُ عَنْهُ، قَالَ: سَمِعْتُ رَسُولَ اللَّهِ صَلَّى اللَّهُ عَلَيْهِ وَسَلَّمَ يَقُولُ:';
+    const matn = '«مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ عَلَى عَمَلٍ، فَكَتَمَنَا مِخْيَطًا فَمَا فَوْقَهُ كَانَ غُلُولًا يَأْتِي بِهِ يَوْمَ الْقِيَامَةِ».';
+    const hadeeth = [sanad, matn].join('\n');
+    const draft = {
+        title: 'الْأَمَانَةُ تَبْدَأُ مِنْ إِبْرَةٍ!',
+        hadeeth: [hadeeth, 'رَوَاهُ مُسْلِمٌ (١٨٣٣).', 'مِخْيَطًا: إِبْرَةٌ.', 'Translation: hidden.'].join('\n'),
+        text: 'الأمانة عظيمة.',
+    };
+    const reviewed = [draft.title, hadeeth, draft.text].join('\n');
+
+    async function review(requiredTagIds = []) {
+        const { body } = await api.post(BASE + '/sessions').send(draft).expect(201);
+        const session = {
+            post: path => api.post(CURRENT + path)
+                .set('X-Session-Token', body.sessionToken),
+        };
+        const preview = await previewSession(session, { ...draft, requiredTagIds });
+        expect(preview.sections).toEqual({ ...draft, hadeeth });
+        expect(preview.counts.characters).toBe(Array.from(reviewed).length);
+        return () => confirmSession(session, preview.confirmationId);
+    }
+
+    it('retains the entire reviewed text through speech even with conflicting Gemini classifications', async () => {
+        const session = await createSession(draft.title);
+        const preview = await previewSession(session, draft);
+        expect(preview.sections.hadeeth).toBe(hadeeth);
+        gemini.mockImplementationOnce(async body => {
+            const input = JSON.parse(body.contents[0].parts[0].text);
+            expect(input.sentences.map(item => item.text).join('')).toBe(reviewed);
+            const protectedWords = input.sentences.filter(s => s.section === 'hadeeth')
+                .flatMap(s => s.words.map(([id]) => id));
+            expect(input.readOnlyWordIds).toEqual(expect.arrayContaining(protectedWords));
+            return geminiResponse([{ wordId: 'w0', tag: 'calm' }], {
+                commentarySentenceIds: ['s1', 's3', 's3'],
+                excludedSentenceIds: ['s1', 's2', 's3'],
+                conjunctionWordIds: [protectedWords[0]],
+                tashkeelAdjustments: [
+                    { wordId: protectedWords[0], text: 'تغيير' },
+                    { wordId: input.sentences.at(-1).words[0][0], text: 'الْأَمَانَةُ' },
+                ],
+            });
+        });
+        const result = await confirmSession(session, preview.confirmationId).expect(200);
+        const expected = '[calm] ' + reviewed.replace('الأمانة', 'الْأَمَانَةُ');
+        expect(result.body.generatedScript).toBe(expected);
+        tts.mockImplementation(async () => audioResponse(tone, 'sample-' + tts.mock.calls.length));
+        await session.post('/audio').expect(200);
+        expect(tts.mock.calls.map(([body]) => body.text).join('')).toBe(expected);
+        for (const [body] of tts.mock.calls.slice(1, 3)) {
+            expect(body.pronunciation_dictionary_locators ?? []).toHaveLength(0);
+        }
+        expect(gemini).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['missing required tag', () => geminiResponse([{ wordId: 'w0', tag: 'calm' }])],
+        ['opening pause', () => geminiResponse([{ wordId: 'w0', tag: 'pause' }])],
+        ['empty output', () => Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [] } }] })],
+        ['duplicate adjustments', () => geminiResponse([{ wordId: 'w0', tag: 'calm' }], {
+            tashkeelAdjustments: Array(2).fill({ wordId: 'w0', text: 'تغيير' }),
+        })],
+        ['missing opening', () => geminiResponse([])],
+        ['duplicate target', () => geminiResponse([{ wordId: 'w0', tag: 'calm' }, { wordId: 'w0', tag: 'firm' }])],
+        ['invented ID', () => geminiResponse([{ wordId: 'w999', tag: 'calm' }])],
+        ['malformed JSON', () => Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{' }] } }] })],
+        ['invalid schema', () => geminiResponse([{ wordId: 'w0', tag: 'unlisted' }])],
+        ['truncation', () => Response.json({ candidates: [{ finishReason: 'MAX_TOKENS' }] })],
+        ['invalid commentary change', () => geminiResponse([{ wordId: 'w0', tag: 'serious' }], {
+            tashkeelAdjustments: [{ wordId: indexScript(reviewed).at(-1).words[0].id, text: '[injected]' }],
+        })],
+    ])('uses reviewed text without a second call on %s', async (_, respond) => {
+        const confirm = await review(['pause', 'serious']);
+        gemini.mockImplementationOnce(async () => respond());
+        const { body } = await confirm().expect(200);
+        expect(body.status).toBe('prepared');
+        expect(body.generatedScript).toMatch(/^\[serious\] /);
+        expect(body.generatedScript).toContain('[pause] ');
+        expect(body.generatedScript.replace(/\[(serious|pause)\] /g, '')).toBe(reviewed);
+        expect(body.preparationNotice).toBeTruthy();
+        expect((await confirm().expect(200)).body).toEqual(body);
+        expect(gemini).toHaveBeenCalledTimes(1);
+        expect(tts).not.toHaveBeenCalled();
+    });
+
+    it('prepares the reviewed text with default tags if no custom tags are selected', async () => {
+        const confirm = await review();
+        gemini.mockImplementationOnce(async () => geminiResponse([]));
+        const { body } = await confirm().expect(200);
+        expect(body.generatedScript).toBe('[calm] ' + reviewed);
+        expect(body.preparationNotice).toBeTruthy();
+        expect(gemini).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not substitute a plan after a provider safety rejection', async () => {
+        const confirm = await review();
+        gemini.mockImplementationOnce(async () => Response.json({ candidates: [{ finishReason: 'SAFETY' }] }));
+        const { body } = await confirm().expect(502);
+        expect(body.failure).toMatchObject({ step: 'script_preparation', code: 'INVALID_OUTPUT' });
+        expect(gemini).toHaveBeenCalledTimes(1);
+        expect(tts).not.toHaveBeenCalled();
     });
 });
 
