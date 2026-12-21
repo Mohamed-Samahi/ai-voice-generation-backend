@@ -1,3 +1,4 @@
+import type { NarrationSections } from './narration-sections.ts';
 import { z } from 'zod';
 
 import {
@@ -92,6 +93,7 @@ export async function planTags(
     apiKey: string,
 
     signal: AbortSignal,
+    sections?: NarrationSections,
 ): Promise<NarrationPlan> {
     const style =
         DELIVERY_STYLES[
@@ -99,7 +101,7 @@ export async function planTags(
         ];
 
     const protection =
-        getNarrationProtection(sentences);
+        getNarrationProtection(sentences, sections);
 
     return generateJson({
         apiKey,
@@ -209,6 +211,7 @@ export async function planTags(
 
             sentences: sentences.map(
                 sentence => ({
+                    section: protection.roles.get(sentence.id),
                     id:
                         sentence.id,
 

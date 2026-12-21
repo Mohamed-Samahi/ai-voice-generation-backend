@@ -237,7 +237,10 @@ export function generateAudio(
                     sentence.protectedWordIds,
                 ),
 
-                config,
+                // Saved aliases are not part of the reviewed matn.
+                config: sentence.isMatn
+                    ? { ...config, dictionaryId: null, dictionaryVersionId: null }
+                    : config,
 
                 previousRequestIds,
 

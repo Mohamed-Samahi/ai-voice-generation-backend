@@ -1,3 +1,5 @@
+import { joinSections, type NarrationSections } from './narration-sections.ts';
+
 import {
     InvalidOutputError,
     type InvalidOutputReason,
@@ -79,6 +81,7 @@ function findProtectedWords(
     text: string,
 
     sentences: readonly ScriptSentence[],
+    legacy = true,
 ): Set<string> {
     const protectedIds = new Set<string>();
 
@@ -145,7 +148,7 @@ function findProtectedWords(
      */
     const firstOpening = text.indexOf('«');
 
-    if (firstOpening !== -1) {
+    if (legacy && firstOpening !== -1) {
         const firstClosing = text.indexOf(
             '»',
 
@@ -209,10 +212,37 @@ function findProtectedWords(
  */
 export function getNarrationProtection(
     sentences: readonly ScriptSentence[],
+    sections?: NarrationSections,
 ) {
     const source = sentences
         .map(sentence => sentence.originalText)
         .join('');
+
+    const roles = new Map<string, 'title' | 'hadeeth' | 'commentary'>();
+    if (sections) {
+        if (source !== joinSections(sections)) invalid('SOURCE_MISMATCH');
+        const matnStart = sections.title ? sections.title.length + 1 : 0;
+        const matnEnd = matnStart + sections.hadeeth.length;
+        const readOnlyWordIds = new Set<string>();
+        const commentary: ScriptSentence[] = [];
+        let offset = 0;
+        for (const sentence of sentences) {
+            const first = offset + sentence.words[0].start;
+            const role = first < matnStart ? 'title' : first < matnEnd ? 'hadeeth' : 'commentary';
+            roles.set(sentence.id, role);
+            if (role === 'commentary') {
+                commentary.push(sentence);
+            } else {
+                for (const word of sentence.words) readOnlyWordIds.add(word.id);
+            }
+            offset += sentence.originalText.length;
+        }
+        const explanation = commentary.map(sentence => sentence.originalText).join('');
+        for (const id of findProtectedWords(explanation, commentary, false)) {
+            readOnlyWordIds.add(id);
+        }
+        return { readOnlyWordIds, roles, allowTashkeelEditing: commentary.length > 0 };
+    }
 
     const readOnlyWordIds = findProtectedWords(
         source,
@@ -241,6 +271,7 @@ export function getNarrationProtection(
 
     return {
         readOnlyWordIds,
+        roles,
         allowTashkeelEditing,
     };
 }
@@ -342,6 +373,7 @@ export function prepareNarration(
     plan: NarrationPlan,
 
     narration?: EffectiveNarration,
+    sections?: NarrationSections,
 ) {
     const original = indexed.map(
         sentence => sentence.originalText,
@@ -390,7 +422,15 @@ export function prepareNarration(
     );
 
     const protection =
-        getNarrationProtection(indexed);
+        getNarrationProtection(indexed, sections);
+
+    // The reviewed title and matn cannot be reclassified or dropped by Gemini.
+    for (const [id, role] of protection.roles) {
+        if (role !== 'commentary') {
+            excluded.delete(id);
+            commentary.delete(id);
+        }
+    }
 
     /**
      * Merge backend-detected protection with any
@@ -607,6 +647,12 @@ export function prepareNarration(
     }
 
     const narrationText = retained.join('');
+    if (sections) {
+        const original = joinSections({ ...sections, text: '' });
+        if (narrationText !== original && !narrationText.startsWith(original + '\n')) {
+            invalid('PROTECTED_WORD_ADJUSTMENT');
+        }
+    }
 
     /**
      * Re-index the actual spoken text.
@@ -660,6 +706,9 @@ export function prepareNarration(
     }
 
     for (const sentence of sentences) {
+        if (protection.roles.get(sentence.id) === 'hadeeth') {
+            sentence.isMatn = true;
+        }
         const lockedIds = sentence.words
             .filter(word =>
                 protectedOriginals.has(word.id) ||

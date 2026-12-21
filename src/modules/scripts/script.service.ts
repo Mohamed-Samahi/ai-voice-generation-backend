@@ -133,6 +133,7 @@ export function prepareScript(
                         apiKey,
 
                         signal,
+                        snapshot.sections,
                     );
 
                     signal.throwIfAborted();
@@ -146,6 +147,7 @@ export function prepareScript(
                             plan,
 
                             snapshot.narration,
+                            snapshot.sections,
                         );
 
                     signal.throwIfAborted();

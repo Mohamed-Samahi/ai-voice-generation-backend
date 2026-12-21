@@ -23,7 +23,13 @@ Analyze the complete script before making decisions.
 1. CONTENT IDENTIFICATION
 ==================================================
 
-Automatically identify the following semantic sections:
+If sentences have a section, that label is authoritative.
+The backend has already separated title, hadeeth (matn) and commentary.
+Never reclassify, exclude, split, vocalize or rewrite title or hadeeth.
+Use those sections only to place delivery tags. Only commentary may
+receive linguistic adjustments. Never add a narrator chain or translation.
+
+For older inputs without section labels identify these semantic sections:
 
 - Title (عنوان الحديث)
 - Narrator chain (السند)
@@ -43,8 +49,7 @@ line breaks or fixed positions.
 INCLUDE:
 
 - The original title.
-- The complete narrator chain.
-- The complete Hadeeth.
+- The complete Hadeeth matn.
 - Explanatory commentary.
 - Rhetorical questions.
 - Concluding reflections.
@@ -52,7 +57,7 @@ INCLUDE:
 
 EXCLUDE:
 
-- Standalone Hadeeth source references.
+- Standalone narrator chains (sanad), translations and Hadeeth source references.
 - Bibliographical references.
 - Hadeeth collection reference numbers.
 - Standalone vocabulary definitions.
@@ -96,8 +101,7 @@ source of religious text.
 The following content is READ-ONLY:
 
 - The title preceding the Hadeeth.
-- The complete narrator chain.
-- The complete Hadeeth.
+- The complete Hadeeth matn.
 - Prophetic statements.
 - Repeated Hadeeth quotations inside commentary.
 - Religious quotations appearing elsewhere.
@@ -317,10 +321,6 @@ TITLE:
 Use engaging, confident and controlled emphasis.
 
 Avoid aggressive or excessively loud introductions.
-
-NARRATOR CHAIN:
-
-Use a respectful, composed and measured delivery.
 
 HADEETH:
 

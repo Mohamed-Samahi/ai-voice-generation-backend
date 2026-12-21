@@ -1,3 +1,5 @@
+import type { NarrationSections } from './narration-sections.ts';
+
 import type {
     EffectiveNarration,
 } from './narration.ts';
@@ -13,6 +15,7 @@ export interface GenerationSnapshot {
 
     credentialVersion: string;
 
+    sections?: NarrationSections;
     originalText: string;
 
     narration: EffectiveNarration;

@@ -1,3 +1,5 @@
+import type { NarrationSections } from '../scripts/narration-sections.ts';
+
 import type {
     ErrorCode,
     Recovery,
@@ -67,6 +69,7 @@ export interface ScriptSentence {
          * Never persisted or exposed in the public script.
     */
     protectedWordIds?: string[];
+    isMatn?: boolean;
 
     status: SentenceStatus;
 
@@ -128,6 +131,7 @@ export interface HistorySaveState {
 export interface Session {
     id: string;
 
+    sections?: NarrationSections;
     originalText: string;
     generatedScript: string | null;
 

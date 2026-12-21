@@ -1,3 +1,5 @@
+import { joinSections, prepareSections } from '../scripts/narration-sections.ts';
+
 import * as sessionStore from './session.store.ts';
 
 import type {
@@ -49,11 +51,14 @@ export const createSession = (
 
     ownerId: string,
 ): CreateSessionResponse => {
+    const sections = 'hadeeth' in input ? prepareSections(input) : undefined;
     const { session, token } =
         sessionStore.createSession(
-            input.text,
+            sections ? joinSections(sections) : input.text,
             ownerId,
         );
+
+    if (sections) session.sections = sections;
 
     return {
         ...toSessionResponse(session, false),

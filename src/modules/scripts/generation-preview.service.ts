@@ -1,3 +1,5 @@
+import { joinSections, prepareSections } from './narration-sections.ts';
+
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -68,6 +70,7 @@ function toResponse(
         title:
             'تأكيد توليد التسجيل الصوتي',
 
+        ...(snapshot.sections && { sections: snapshot.sections }),
         counts:
             snapshot.counts,
 
@@ -126,9 +129,14 @@ export function previewGeneration(
                     input,
                 );
 
-            const text =
-                selection.text ??
-                session.originalText;
+            // Never silently downgrade a structured draft to unprotected text.
+            if (session.sections && !('hadeeth' in selection) && selection.text !== undefined) {
+                throw new AppError('VALIDATION');
+            }
+            const sections = 'hadeeth' in selection
+                ? prepareSections(selection)
+                : session.sections;
+            const text = sections ? joinSections(sections) : selection.text ?? session.originalText;
 
             const indexed = indexScript(
                 text,
@@ -172,8 +180,8 @@ export function previewGeneration(
                 credentialVersion:
                     settings.credentialVersion,
 
-                originalText:
-                    text,
+                sections,
+                originalText: text,
 
                 narration,
 
@@ -205,6 +213,7 @@ export function previewGeneration(
                 },
             };
 
+            session.sections = sections;
             session.originalText = text;
 
             session.pendingGeneration =
