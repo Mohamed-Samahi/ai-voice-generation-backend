@@ -41,6 +41,10 @@ import {
 import * as generationPreviewService
     from '../scripts/generation-preview.service.ts';
 
+import {
+    readApprovalHistory,
+} from '../recordings/recording.save.ts';
+
 export const getSessionToken = (
     req: Request,
 ): string => {
@@ -70,15 +74,24 @@ export const createSession = validateRequest(
     },
 );
 
-export const getSession: RequestHandler = (
+export const getSession: RequestHandler = async (
     req,
     res,
 ) => {
     const token = getSessionToken(req);
 
+    const history =
+        req.query.history === '1'
+            ? await readApprovalHistory(token)
+            : undefined;
+
     const session = sessionService.getSession(token);
 
-    res.status(200).json(session);
+    res.status(200).json({
+        ...session,
+
+        ...(history ? { history } : {}),
+    });
 };
 
 export const deleteSession: RequestHandler = (

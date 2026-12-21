@@ -612,4 +612,76 @@ describe('Approved recording history', () => {
         expect(tts)
             .not.toHaveBeenCalled();
     });
+
+    it('recovers approval history without repeating provider operations', async () => {
+        const { session } = await seedRecording(3);
+
+        mockHistory(3);
+
+        const approved = await session
+            .post('/approve')
+            .send({
+                audioRevision: 1,
+            })
+            .expect(200);
+
+        const snapshot = await session
+            .get('?history=1')
+            .expect(200);
+
+        expect(snapshot.body.status).toBe('approved');
+
+        expect(snapshot.body.history).toEqual(
+            approved.body.history,
+        );
+
+        expect(snapshot.body).not.toHaveProperty(
+            'sessionToken',
+        );
+
+        expect(historyList).toHaveBeenCalledTimes(1);
+
+        expect(tts).not.toHaveBeenCalled();
+
+        expect(gemini).not.toHaveBeenCalled();
+
+        await api
+            .delete(
+                `${RECORDINGS}/${approved.body.history.recordingId}`,
+            )
+            .expect(204);
+
+        const removed = await session
+            .get('?history=1')
+            .expect(200);
+
+        expect(removed.body.history).toMatchObject({
+            status: 'removed',
+            recordingId: null,
+            canRetry: false,
+        });
+
+        expect(historyList).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps history recovery opt-in', async () => {
+        const { session } = await seedRecording(3);
+
+        mockHistory(3);
+
+        await session
+            .post('/approve')
+            .send({
+                audioRevision: 1,
+            })
+            .expect(200);
+
+        const snapshot = await session
+            .get()
+            .expect(200);
+
+        expect(snapshot.body).not.toHaveProperty(
+            'history',
+        );
+    });
 });

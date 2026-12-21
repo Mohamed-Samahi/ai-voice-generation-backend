@@ -94,6 +94,51 @@ function historyResponse(
     };
 }
 
+export async function readApprovalHistory(
+    token: string,
+) {
+    const session = getSession(token);
+
+    const state = session.history;
+
+    if (
+        session.status !== 'approved' ||
+        !state ||
+        state.audioRevision !== session.audioRevision
+    ) {
+        return null;
+    }
+
+    if (state.status === 'saved') {
+        try {
+            await findRecording(
+                getSessionOwnerId(token),
+                state.recordingId,
+            );
+        } catch (error) {
+            if (
+                error instanceof AppError &&
+                error.code === 'RECORDING_NOT_FOUND'
+            ) {
+                return {
+                    status: 'removed' as const,
+
+                    recordingId: null,
+
+                    canRetry: false,
+
+                    message:
+                        'تم حذف التسجيل من السجل. لا يزال بإمكانك تنزيله من الجلسة الحالية.',
+                };
+            }
+
+            throw error;
+        }
+    }
+
+    return historyResponse(state);
+}
+
 export async function saveApprovedHistory(
     token: string,
 

@@ -522,6 +522,14 @@ helping prevent unintended duplicate provider charges.
 
 ---
 
+`GET /api/v1/sessions/current?history=1`
+
+Returns the current workflow session with its approval history when available.
+Used to recover an interrupted approval response without repeating approval,
+audio generation or provider requests.
+
+Requires both authenticated ownership and X-Session-Token.
+
 ## Storage and Data Retention
 
 | Data                           | Storage       |
