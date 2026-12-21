@@ -6,6 +6,7 @@ import {
 
 import {
     AppError,
+    InvalidOutputError,
 } from '../../shared/errors/app-error.ts';
 
 import {
@@ -235,6 +236,11 @@ export async function runStep<T>(
                 ...meta,
 
                 code: error.code,
+
+                reason:
+                    error instanceof InvalidOutputError
+                        ? error.reason
+                        : undefined,
 
                 durationMs: Date.now() - started,
 

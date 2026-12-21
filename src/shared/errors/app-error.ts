@@ -731,3 +731,50 @@ export class AppError extends Error {
             options?.retryAfterMs ?? 0;
     }
 }
+
+export type InvalidOutputReason =
+    | 'GEMINI_RESPONSE_INVALID'
+    | 'GEMINI_MAX_TOKENS'
+    | 'GEMINI_SAFETY'
+    | 'GEMINI_EMPTY_OUTPUT'
+    | 'GEMINI_INVALID_JSON'
+    | 'GEMINI_SCHEMA_MISMATCH'
+    | 'UNKNOWN_IDENTIFIER'
+    | 'DUPLICATE_IDENTIFIER'
+    | 'INVALID_TASHKEEL'
+    | 'CONFLICTING_TASHKEEL'
+    | 'INVALID_CONJUNCTION'
+    | 'EMPTY_CONJUNCTION'
+    | 'SOURCE_MISMATCH'
+    | 'INVALID_ADJUSTMENT_ID'
+    | 'CONFLICTING_SENTENCE_CLASSIFICATION'
+    | 'EXCLUDED_SENTENCE_CONFLICT'
+    | 'WORD_OFFSET_MISMATCH'
+    | 'PROTECTED_WORD_ADJUSTMENT'
+    | 'NO_RETAINED_SENTENCES'
+    | 'REINDEX_MISMATCH'
+    | 'INVALID_TAG_TARGET'
+    | 'RENDER_SOURCE_MISMATCH'
+    | 'INVALID_TAG_PLACEMENT'
+    | 'OPENING_PAUSE'
+    | 'MISSING_OPENING_TAG'
+    | 'RENDER_INTEGRITY_FAILURE';
+
+/**
+ * Internal diagnostic information for rejected AI output.
+ *
+ * The frontend continues receiving the existing public
+ * Arabic error message and recovery instructions.
+ *
+ * Never include raw provider output, credentials,
+ * narration text or user-supplied values here.
+ */
+export class InvalidOutputError extends AppError {
+    readonly reason: InvalidOutputReason;
+
+    constructor(reason: InvalidOutputReason) {
+        super('INVALID_OUTPUT');
+
+        this.reason = reason;
+    }
+}

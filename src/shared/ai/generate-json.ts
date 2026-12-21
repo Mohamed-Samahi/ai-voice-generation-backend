@@ -1,7 +1,11 @@
 import { z } from 'zod';
 
 import { llm } from '../../config/env.ts';
-import { AppError } from '../errors/app-error.ts';
+
+import {
+    AppError,
+    InvalidOutputError,
+} from '../errors/app-error.ts';
 
 const timeoutMs = 60_000;
 
@@ -234,14 +238,56 @@ async function askGemini<T extends z.ZodObject>(
         throw await geminiError(response);
     }
 
-    const result = geminiResult.parse(
-        await response.json(),
-    );
+    const raw: unknown = await response.json();
 
-    return result.candidates[0].content.parts
+    const result = geminiResult.safeParse(raw);
+
+    if (!result.success) {
+        const candidate: unknown =
+            raw &&
+                typeof raw === 'object' &&
+                'candidates' in raw &&
+                Array.isArray(raw.candidates)
+                ? raw.candidates[0]
+                : undefined;
+
+        const finishReason =
+            candidate &&
+                typeof candidate === 'object' &&
+                'finishReason' in candidate
+                ? candidate.finishReason
+                : undefined;
+
+        if (finishReason === 'MAX_TOKENS') {
+            throw new InvalidOutputError(
+                'GEMINI_MAX_TOKENS',
+            );
+        }
+
+        if (finishReason === 'SAFETY') {
+            throw new InvalidOutputError(
+                'GEMINI_SAFETY',
+            );
+        }
+
+        throw new InvalidOutputError(
+            'GEMINI_RESPONSE_INVALID',
+        );
+    }
+
+    const text = result.data.candidates[0].content.parts
         .filter(part => !part.thought)
         .map(part => part.text ?? '')
-        .join('');
+        .join('')
+        .trim();
+
+    if (!text) {
+        throw new InvalidOutputError(
+            'GEMINI_EMPTY_OUTPUT',
+        );
+    }
+
+    return text;
 }
 
 /**
@@ -306,12 +352,15 @@ export async function generateJson<
             );
         }
 
-        if (
-            error instanceof z.ZodError ||
-            error instanceof SyntaxError
-        ) {
-            throw new AppError(
-                'INVALID_OUTPUT',
+        if (error instanceof SyntaxError) {
+            throw new InvalidOutputError(
+                'GEMINI_INVALID_JSON',
+            );
+        }
+
+        if (error instanceof z.ZodError) {
+            throw new InvalidOutputError(
+                'GEMINI_SCHEMA_MISMATCH',
             );
         }
 
