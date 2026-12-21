@@ -138,6 +138,34 @@ export async function planTags(
             'Never reproduce complete source sentences.',
 
             'Tashkeel adjustments must contain individual words only.',
+
+            'Before returning the JSON, validate every decision against the supplied identifiers.',
+
+            'Every identifier must exist in the original input.',
+
+            'Never invent, renumber or reconstruct identifiers.',
+
+            'Never repeat an identifier within an identifier array.',
+
+            'For already correctly vocalized commentary, return an empty tashkeelAdjustments array.',
+
+            'Never include a tashkeel adjustment identical to the original word.',
+
+            'Never include excluded sentence IDs in commentarySentenceIds.',
+
+            'Never reference words belonging to excluded sentences in placements, protectedWordIds, conjunctionWordIds or tashkeelAdjustments.',
+
+            'Never adjust a word belonging to a protected quotation.',
+
+            'Only select a conjunctionWordId when the original word starts with an attached grammatical waw.',
+
+            'Do not separate the original waw in words such as وَزْنٌ or وَقْتٌ.',
+
+            'Use one placement at most per word ID.',
+
+            'The first retained word must receive exactly one opening delivery tag other than pause.',
+
+            'When no changes are necessary for a category, return an empty array for that category.',
         ].join('\n'),
 
         input: JSON.stringify({

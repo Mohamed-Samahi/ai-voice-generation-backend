@@ -1,5 +1,10 @@
-import { AppError } from '../../shared/errors/app-error.ts';
+import {
+    AppError,
+    InvalidOutputError,
+} from '../../shared/errors/app-error.ts';
+
 import type { ScriptSentence, ScriptWord } from '../sessions/session.types.ts';
+
 import type { TagPlan } from './script.ai.ts';
 
 import {
@@ -113,8 +118,8 @@ export function renderScript(
     ).join('');
 
     if (source !== text) {
-        throw new AppError(
-            'INVALID_OUTPUT',
+        throw new InvalidOutputError(
+            'RENDER_SOURCE_MISMATCH',
         );
     }
 
@@ -148,8 +153,8 @@ export function renderScript(
             placements.has(wordId) ||
             !label
         ) {
-            throw new AppError(
-                'INVALID_OUTPUT',
+            throw new InvalidOutputError(
+                'INVALID_TAG_PLACEMENT',
             );
         }
 
@@ -157,8 +162,8 @@ export function renderScript(
             wordId === 'w0' &&
             tag === 'pause'
         ) {
-            throw new AppError(
-                'INVALID_OUTPUT',
+            throw new InvalidOutputError(
+                'OPENING_PAUSE',
             );
         }
 
@@ -171,8 +176,8 @@ export function renderScript(
     }
 
     if (!placements.has('w0')) {
-        throw new AppError(
-            'INVALID_OUTPUT',
+        throw new InvalidOutputError(
+            'MISSING_OPENING_TAG',
         );
     }
 
@@ -245,8 +250,8 @@ export function renderScript(
     );
 
     if (restored !== text) {
-        throw new AppError(
-            'INVALID_OUTPUT',
+        throw new InvalidOutputError(
+            'RENDER_INTEGRITY_FAILURE',
         );
     }
 

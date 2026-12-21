@@ -1,5 +1,6 @@
 import {
-    AppError,
+    InvalidOutputError,
+    type InvalidOutputReason,
 } from '../../shared/errors/app-error.ts';
 
 import type {
@@ -31,8 +32,10 @@ const TASHKEEL = /[\u064B-\u0652]/gu;
 const ARABIC_WORD =
     /^(?=[\s\S]*\p{L})[\p{Script=Arabic}\p{M}]+$/u;
 
-function invalid(): never {
-    throw new AppError('INVALID_OUTPUT');
+function invalid(
+    reason: InvalidOutputReason,
+): never {
+    throw new InvalidOutputError(reason);
 }
 
 function removeTashkeel(
@@ -47,17 +50,17 @@ function removeTashkeel(
  */
 function validateIds(
     values: readonly string[],
-
     allowed: ReadonlySet<string>,
 ): Set<string> {
     const result = new Set<string>();
 
     for (const value of values) {
-        if (
-            !allowed.has(value) ||
-            result.has(value)
-        ) {
-            invalid();
+        if (!allowed.has(value)) {
+            invalid('UNKNOWN_IDENTIFIER');
+        }
+
+        if (result.has(value)) {
+            invalid('DUPLICATE_IDENTIFIER');
         }
 
         result.add(value);
@@ -203,29 +206,31 @@ function findProtectedWords(
  */
 function validateTashkeel(
     original: string,
-
     proposed: string,
 ): void {
+    /**
+     * Gemini may return an already vocalized word
+     * without changing any of its characters.
+     *
+     * An identical adjustment has no effect and
+     * should not invalidate the complete narration.
+     */
+    if (proposed === original) {
+        return;
+    }
+
     if (
         !proposed ||
-
-        proposed === original ||
-
         proposed.length > original.length * 3 + 4 ||
-
         !ARABIC_WORD.test(original) ||
-
         !ARABIC_WORD.test(proposed) ||
-
         /^\p{M}/u.test(proposed) ||
-
         removeTashkeel(original) !==
         removeTashkeel(proposed)
     ) {
-        invalid();
+        invalid('INVALID_TASHKEEL');
     }
 
-    // Reject conflicting or repeated vowel marks.
     for (
         const match of
         proposed.matchAll(/[\u064B-\u0652]+/gu)
@@ -239,10 +244,9 @@ function validateTashkeel(
 
         if (
             vowels.length > 1 ||
-
             new Set(marks).size !== marks.length
         ) {
-            invalid();
+            invalid('CONFLICTING_TASHKEEL');
         }
     }
 }
@@ -263,7 +267,7 @@ function separateConjunction(
         !match ||
         !ARABIC_WORD.test(word)
     ) {
-        invalid();
+        invalid('INVALID_CONJUNCTION');
     }
 
     const prefix = match[1];
@@ -273,7 +277,7 @@ function separateConjunction(
     );
 
     if (!remaining) {
-        invalid();
+        invalid('EMPTY_CONJUNCTION');
     }
 
     return `${prefix} ${remaining}`;
@@ -299,7 +303,7 @@ export function prepareNarration(
     ).join('');
 
     if (original !== source) {
-        invalid();
+        invalid('SOURCE_MISMATCH');
     }
 
     const sentenceIds = new Set(
@@ -360,7 +364,7 @@ export function prepareNarration(
 
             adjustments.has(adjustment.wordId)
         ) {
-            invalid();
+            invalid('INVALID_ADJUSTMENT_ID');
         }
 
         adjustments.set(
@@ -387,7 +391,7 @@ export function prepareNarration(
         );
 
         if (isExcluded && isCommentary) {
-            invalid();
+            invalid('CONFLICTING_SENTENCE_CLASSIFICATION');
         }
 
         if (isExcluded) {
@@ -399,7 +403,7 @@ export function prepareNarration(
 
                     conjunctions.has(word.id)
                 ) {
-                    invalid();
+                    invalid('EXCLUDED_SENTENCE_CONFLICT');
                 }
             }
 
@@ -419,7 +423,7 @@ export function prepareNarration(
                 );
 
             if (originalWord !== word.text) {
-                invalid();
+                invalid('WORD_OFFSET_MISMATCH');
             }
 
             output += sentence.originalText.slice(
@@ -440,7 +444,7 @@ export function prepareNarration(
 
                     protectedWords.has(word.id)
                 ) {
-                    invalid();
+                    invalid('PROTECTED_WORD_ADJUSTMENT');
                 }
 
                 validateTashkeel(
@@ -483,7 +487,7 @@ export function prepareNarration(
     }
 
     if (!retained.length) {
-        invalid();
+        invalid('NO_RETAINED_SENTENCES');
     }
 
     const narrationText = retained.join('');
@@ -511,7 +515,7 @@ export function prepareNarration(
                 word.text !== expectedWords[index],
         )
     ) {
-        invalid();
+        invalid('REINDEX_MISMATCH');
     }
 
     /**
@@ -525,7 +529,7 @@ export function prepareNarration(
             );
 
             if (!wordId) {
-                invalid();
+                invalid('INVALID_TAG_TARGET');
             }
 
             return {

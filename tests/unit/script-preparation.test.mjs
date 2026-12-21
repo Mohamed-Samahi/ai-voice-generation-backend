@@ -447,4 +447,148 @@ describe('Arabic narration preparation', () => {
 
         expect(indexed).toEqual(original);
     });
+
+    it('accepts unchanged fully vocalized commentary', () => {
+        const text = 'الْأَمَانَةُ عَظِيمَةٌ.';
+
+        const result = prepare(text, {
+            commentarySentenceIds: ['s0'],
+
+            tashkeelAdjustments: [
+                {
+                    wordId: 'w0',
+                    text: 'الْأَمَانَةُ',
+                },
+            ],
+        });
+
+        expect(result.generatedScript).toBe(
+            '[calm] ' + text,
+        );
+    });
+
+    it('reports invalid conjunction decisions precisely', () => {
+        expect(() =>
+            prepare('الْأَمَانَةُ عَظِيمَةٌ.', {
+                conjunctionWordIds: ['w0'],
+            }),
+        ).toThrow(
+            expect.objectContaining({
+                code: 'INVALID_OUTPUT',
+                reason: 'INVALID_CONJUNCTION',
+            }),
+        );
+    });
+
+    it('reports invented identifiers without changing the public error code', () => {
+        expect(() =>
+            prepare('الْأَمَانَةُ عَظِيمَةٌ.', {
+                commentarySentenceIds: ['s999'],
+            }),
+        ).toThrow(
+            expect.objectContaining({
+                code: 'INVALID_OUTPUT',
+                reason: 'UNKNOWN_IDENTIFIER',
+            }),
+        );
+    });
+
+    it('continues rejecting changes to protected Hadeeth text', () => {
+        const text = '«يَأْتِي بِهِ يَوْمَ الْقِيَامَةِ».';
+
+        expect(() =>
+            prepare(text, {
+                commentarySentenceIds: ['s0'],
+
+                tashkeelAdjustments: [
+                    {
+                        wordId: 'w0',
+                        text: 'يَأْتِى',
+                    },
+                ],
+            }),
+        ).toThrow(
+            expect.objectContaining({
+                code: 'INVALID_OUTPUT',
+                reason: 'PROTECTED_WORD_ADJUSTMENT',
+            }),
+        );
+    });
+
+    it('prepares the fully vocalized Amanah narration', () => {
+        const text = [
+            'الْأَمَانَةُ تَبْدَأُ مِنْ إِبْرَةٍ!',
+            'عَنْ عَدِيِّ بْنِ عَمِيرَةَ الْكِنْدِيِّ رَضِيَ اللَّهُ عَنْهُ، قَالَ: سَمِعْتُ رَسُولَ اللَّهِ صَلَّى اللَّهُ عَلَيْهِ وَسَلَّمَ يَقُولُ:',
+            '«مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ عَلَى عَمَلٍ، فَكَتَمَنَا مِخْيَطًا فَمَا فَوْقَهُ كَانَ غُلُولًا يَأْتِي بِهِ يَوْمَ الْقِيَامَةِ».',
+            'رَوَاهُ مُسْلِمٌ (١٨٣٣).',
+            'مِخْيَطًا: إِبْرَةٌ.',
+            'غُلُولًا: خِيَانَةُ الْأَمَانَةِ بِأَخْذِ شَيْءٍ مِمَّا اؤْتُمِنَ عَلَيْهِ بِغَيْرِ حَقٍّ.',
+            'هَلْ تَدَبَّرْتَ يَوْمًا قَوْلَهُ صَلَّى اللَّهُ عَلَيْهِ وَسَلَّمَ: «يَأْتِي بِهِ يَوْمَ الْقِيَامَةِ»؟',
+            'هَذِهِ الْإِبْرَةُ الَّتِي رُبَّمَا لَا تَرَى أَنَّهَا تَسْتَحِقُّ مِنْكَ أَنْ تَسْتَأْذِنَ فِي أَخْذِهَا سَتَأْتِي بِهَا يَوْمَ الْقِيَامَةِ بَيْنَ يَدَيْ رَبِّ الْعَالَمِينَ!',
+            'وَلَعَلَّ مِنْ رَحْمَةِ اللَّهِ بِنَا أَنْ جَاءَ هَذَا الْحَدِيثُ لِيُوقِظَ قُلُوبَنَا تُجَاهَ أَشْيَاءَ صَغِيرَةٍ فِي أَعْيُنِنَا قَدِ اعْتَدْنَا أَخْذَهَا مِنْ أَمَاكِنِ عَمَلِنَا دُونَ أَنْ نَسْتَشْعِرَ أَنَّهَا مِنْ حُقُوقِ الْعِبَادِ.',
+            'فَمَا أَعْظَمَ شَأْنَ الْأَمَانَةِ فِي دِينِنَا حَتَّى إِنَّ إِبْرَةً لَا يَكَادُ يَكُونُ لَهَا وَزْنٌ فِي مَوَازِينِ الدُّنْيَا لَهَا شَأْنٌ فِي حِسَابِ الْآخِرَةِ!',
+        ].join('\n');
+
+        const indexed = indexScript(text);
+
+        const excludedSentenceIds = indexed
+            .filter(sentence =>
+                /رَوَاهُ مُسْلِمٌ|مِخْيَطًا:|غُلُولًا:/u
+                    .test(sentence.originalText),
+            )
+            .map(sentence => sentence.id);
+
+        const commentary = indexed.find(
+            sentence =>
+                sentence.originalText.includes(
+                    'هَذِهِ الْإِبْرَةُ',
+                ),
+        );
+
+        expect(commentary).toBeDefined();
+
+        const word = findWord(
+            [commentary],
+            'هَذِهِ',
+        );
+
+        const result = prepare(text, {
+            excludedSentenceIds,
+
+            commentarySentenceIds: [
+                commentary.id,
+            ],
+
+            tashkeelAdjustments: [
+                {
+                    wordId: word.id,
+                    text: word.text,
+                },
+            ],
+        });
+
+        expect(result.generatedScript)
+            .toContain('الْأَمَانَةُ تَبْدَأُ مِنْ إِبْرَةٍ!');
+
+        expect(result.generatedScript)
+            .toContain('مَنِ اسْتَعْمَلْنَاهُ');
+
+        expect(result.generatedScript)
+            .toContain('يَأْتِي بِهِ يَوْمَ الْقِيَامَةِ');
+
+        expect(result.generatedScript)
+            .toContain('هَذِهِ الْإِبْرَةُ');
+
+        expect(result.generatedScript)
+            .toContain('وَزْنٌ');
+
+        expect(result.generatedScript)
+            .not.toContain('رَوَاهُ مُسْلِمٌ');
+
+        expect(result.generatedScript)
+            .not.toContain('مِخْيَطًا:');
+
+        expect(result.generatedScript)
+            .not.toContain('غُلُولًا:');
+    });
 });
