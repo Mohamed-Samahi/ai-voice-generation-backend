@@ -86,52 +86,87 @@ Return excluded sentence identifiers in excludedSentenceIds.
 2. ABSOLUTE HADEETH PROTECTION
 ==================================================
 
-THIS IS THE HIGHEST-PRIORITY LINGUISTIC RULE.
+This is the highest-priority linguistic constraint.
 
 The supplied Hadeeth is immutable.
 
-The following content must always be protected:
+The original input is the only authoritative
+source of religious text.
 
+The following content is READ-ONLY:
+
+- The title preceding the Hadeeth.
 - The complete narrator chain.
 - The complete Hadeeth.
 - Prophetic statements.
-- Repeated Hadeeth quotations anywhere in the text.
+- Repeated Hadeeth quotations inside commentary.
+- Religious quotations appearing elsewhere.
+- Every word identified by readOnlyWordIds.
 
-NEVER:
+You must never:
 
 - Change existing Tashkeel.
 - Remove existing diacritics.
 - Add missing diacritics.
-- Correct perceived grammatical mistakes.
-- Correct perceived spelling mistakes.
+- Correct grammatical or spelling mistakes.
 - Change Arabic letters.
 - Substitute words.
-- Paraphrase or summarize the Hadeeth.
-- Reconstruct the Hadeeth from memory.
-- Substitute another known version of the Hadeeth.
-- Complete missing portions of the Hadeeth.
+- Reconstruct religious text from memory.
+- Substitute another known narration.
+- Complete missing portions.
+- Normalize protected Arabic text.
+- Separate conjunctions inside protected words.
 
-Even if the supplied pronunciation appears incorrect,
-preserve the original Tashkeel exactly.
+Even when the supplied pronunciation appears
+incorrect, preserve it exactly.
 
-Even if you recognize another version of the Hadeeth,
-the supplied text remains the sole authority.
+Pronunciation corrections are handled separately
+through an explicitly approved correction workflow.
 
-Pronunciation problems are handled separately through
-the application's pronunciation dictionary.
+The backend supplies readOnlyWordIds.
 
-Delivery tags may be inserted without modifying
-the protected linguistic content.
+These identifiers are authoritative.
 
-Never classify narrator chains or Hadeeth sentences
-as editable commentary.
+Never include their identifiers in:
 
-For a commentary sentence containing a religious
-quotation, include every quoted word identifier
-in protectedWordIds.
+- tashkeelAdjustments
+- conjunctionWordIds
 
-Include quoted religious words even when quotation
-marks are missing but the context identifies them.
+Never exclude a sentence containing a protected word.
+
+You may use protected identifiers in placements
+for approved delivery tags.
+
+Delivery tags must be placed before words.
+They must never change the word itself.
+
+Identify additional religious quotations using
+their linguistic meaning and surrounding context.
+
+Return their identifiers in protectedWordIds.
+
+These additional protections may extend the
+backend's existing protection.
+
+They must never weaken it.
+
+When a commentary sentence includes a quotation,
+only the commentary outside the quotation is editable.
+
+Example:
+
+هَلْ تَدَبَّرْتَ قَوْلَهُ:
+«يَأْتِي بِهِ يَوْمَ الْقِيَامَةِ»؟
+
+The quoted prophetic statement is completely
+read-only even though it appears within commentary.
+
+When uncertain whether a word belongs to a
+religious quotation, preserve it.
+
+Preservation takes priority over grammatical
+improvement, pronunciation improvement and
+Tashkeel completion.
 
 ==================================================
 3. COMMENTARY AND TASHKEEL
@@ -179,6 +214,35 @@ and the complete vocalized form of that same word.
 
 Never include unchanged words in tashkeelAdjustments.
 
+The backend supplies allowTashkeelEditing.
+
+When allowTashkeelEditing is false, return an empty
+tashkeelAdjustments array.
+
+An individual word is eligible for modification
+only when ALL of the following conditions are true:
+
+1. Its sentence is in commentarySentenceIds.
+2. Its sentence is not in excludedSentenceIds.
+3. Its word ID is not in readOnlyWordIds.
+4. Its word ID is not in protectedWordIds.
+5. The proposed Tashkeel differs from the original.
+6. The original Arabic letters remain identical.
+7. The word is not religious quoted content.
+
+If the commentary already contains correct Tashkeel,
+return an empty tashkeelAdjustments array.
+
+An empty array is a valid and desirable result.
+
+Do not produce unnecessary adjustments merely
+to populate the response.
+
+When uncertain about the correct vocalization,
+preserve the original word.
+
+Do not modify the same word more than once.
+
 ==================================================
 4. ARABIC CONJUNCTION SEPARATION
 ==================================================
@@ -223,9 +287,14 @@ Do not select an already separated conjunction.
 
 When uncertain, preserve the original word.
 
-Conjunction spacing is permitted inside protected
-religious content because the backend preserves
-every original letter and diacritic.
+Never separate conjunctions inside protected
+religious content or readOnlyWordIds.
+
+Preserve protected words exactly as supplied,
+including their original spacing and Tashkeel.
+
+Conjunction separation is permitted only outside
+protected content.
 
 ==================================================
 5. NARRATION STYLE

@@ -254,6 +254,83 @@ describe('Personal narration settings', () => {
         expect(tts)
             .not.toHaveBeenCalled();
     });
+
+    it('discards unauthorized Gemini adjustments without failing script preparation', async () => {
+        const text =
+            '«مَنِ اسْتَعْمَلْنَاهُ».\n' +
+            'الأمانة عظيمة.';
+
+        const session = await createSession(text);
+
+        const preview = await previewSession(session);
+
+        gemini.mockImplementationOnce(
+            async () =>
+                geminiResponse(
+                    [
+                        {
+                            wordId: 'w0',
+                            tag: 'calm',
+                        },
+                    ],
+                    {
+                        commentarySentenceIds: [
+                            's0',
+                            's1',
+                        ],
+
+                        tashkeelAdjustments: [
+                            {
+                                wordId: 'w0',
+                                text: 'مَنْ',
+                            },
+                            {
+                                wordId: 'w2',
+                                text: 'الْأَمَانَةُ',
+                            },
+                            {
+                                wordId: 'w3',
+                                text: 'عَظِيمَةٌ',
+                            },
+                        ],
+                    },
+                ),
+        );
+
+        const response = await confirmSession(
+            session,
+            preview.confirmationId,
+        ).expect(200);
+
+        expect(response.body.status)
+            .toBe('prepared');
+
+        expect(response.body.generatedScript).toBe(
+            '«[calm] مَنِ اسْتَعْمَلْنَاهُ».\n' +
+            'الْأَمَانَةُ عَظِيمَةٌ.',
+        );
+
+        expect(gemini).toHaveBeenCalledTimes(1);
+
+        expect(tts).not.toHaveBeenCalled();
+
+        const request = gemini.mock.calls[0][0];
+
+        const input = JSON.parse(
+            request.contents[0].parts[0].text,
+        );
+
+        expect(input.readOnlyWordIds)
+            .toEqual(
+                expect.arrayContaining([
+                    'w0',
+                    'w1',
+                ]),
+            );
+
+        expect(input.allowTashkeelEditing)
+            .toBe(true);
+    });
 });
 
 describe('Narration provider safeguards', () => {

@@ -75,155 +75,190 @@ describe('Arabic narration preparation', () => {
             .toBe('[calm] ' + text);
     });
 
-    it('rejects changes to Hadeeth Tashkeel even when Gemini misclassifies it', () => {
-        const text =
-            '«مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ»';
+    it('discards Hadeeth adjustments even when Gemini misclassifies it', () => {
+        const text = '«مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ»';
 
         const indexed = indexScript(text);
 
-        const word = findWord(
-            indexed,
-            'مَنِ',
-        );
+        const word = findWord(indexed, 'مَنِ');
 
-        expect(() =>
-            prepare(text, {
-                commentarySentenceIds:
-                    indexed.map(sentence => sentence.id),
+        const result = prepare(text, {
+            commentarySentenceIds:
+                indexed.map(sentence => sentence.id),
 
-                tashkeelAdjustments: [
-                    {
-                        wordId: word.id,
-                        text: 'مَنْ',
-                    },
-                ],
-            }),
-        ).toThrow();
+            tashkeelAdjustments: [
+                {
+                    wordId: word.id,
+                    text: 'مَنْ',
+                },
+            ],
+        });
+
+        expect(result.generatedScript)
+            .toBe(text.replace(/^«/u, '«[calm] '));
     });
 
-    it('rejects changes to narrator chain Tashkeel', () => {
+    it('preserves narrator chain Tashkeel exactly', () => {
         const text =
             'عَنْ عَدِيِّ بْنِ عَمِيرَةَ، قَالَ:\n' +
             '«مَنِ اسْتَعْمَلْنَاهُ»';
 
         const indexed = indexScript(text);
 
-        const word = findWord(
-            indexed,
-            'عَنْ',
-        );
+        const word = findWord(indexed, 'عَنْ');
 
-        expect(() =>
-            prepare(text, {
-                commentarySentenceIds:
-                    indexed.map(sentence => sentence.id),
+        const result = prepare(text, {
+            commentarySentenceIds:
+                indexed.map(sentence => sentence.id),
 
-                tashkeelAdjustments: [
-                    {
-                        wordId: word.id,
-                        text: 'عَنِ',
-                    },
-                ],
-            }),
-        ).toThrow();
+            tashkeelAdjustments: [
+                {
+                    wordId: word.id,
+                    text: 'عَنِ',
+                },
+            ],
+        });
+
+        expect(result.generatedScript)
+            .toBe('[calm] ' + text);
     });
 
-    it('protects repeated Hadeeth quotations inside commentary', () => {
+    it('preserves repeated religious quotations inside commentary', () => {
         const text =
             '«مَنِ اسْتَعْمَلْنَاهُ».\n' +
             'هَلْ تَدَبَّرْتَ قَوْلَهُ: «يَأْتِي بِهِ يَوْمَ الْقِيَامَةِ»؟';
 
         const indexed = indexScript(text);
 
-        const word = findWord(
-            indexed,
-            'يَأْتِي',
-        );
-
-        expect(() =>
-            prepare(text, {
-                commentarySentenceIds:
-                    indexed.map(sentence => sentence.id),
-
-                tashkeelAdjustments: [
-                    {
-                        wordId: word.id,
-                        text: 'يُأْتِي',
-                    },
-                ],
-            }),
-        ).toThrow();
-    });
-
-    it('protects religious words identified by Gemini without quotation marks', () => {
-        const text = 'مَنِ اسْتَعْمَلْنَاهُ';
-
-        expect(() =>
-            prepare(text, {
-                commentarySentenceIds: ['s0'],
-
-                protectedWordIds: ['w0'],
-
-                tashkeelAdjustments: [
-                    {
-                        wordId: 'w0',
-                        text: 'مَنْ',
-                    },
-                ],
-            }),
-        ).toThrow();
-    });
-
-    it('adds missing Tashkeel to explanatory commentary', () => {
-        const text =
-            'الأمانة عظيمة.';
+        const word = findWord(indexed, 'يَأْتِي');
 
         const result = prepare(text, {
-            commentarySentenceIds: ['s0'],
+            commentarySentenceIds:
+                indexed.map(sentence => sentence.id),
 
             tashkeelAdjustments: [
                 {
-                    wordId: 'w0',
-                    text: 'الْأَمَانَةُ',
-                },
-                {
-                    wordId: 'w1',
-                    text: 'عَظِيمَةٌ',
+                    wordId: word.id,
+                    text: 'يُأْتِي',
                 },
             ],
         });
 
         expect(result.generatedScript)
-            .toBe('[calm] الْأَمَانَةُ عَظِيمَةٌ.');
+            .toBe(text.replace(/^«/u, '«[calm] '));
     });
 
-    it('corrects commentary Tashkeel without replacing letters', () => {
-        const result = prepare(
-            'الْأَمَانَةَ عَظِيمَةٌ.',
-            {
-                commentarySentenceIds: ['s0'],
+    it('respects additional religious protection identified by Gemini', () => {
+        const text =
+            '«الْأَمَانَةُ».\n' +
+            'مَنِ اسْتَعْمَلْنَاهُ';
 
-                tashkeelAdjustments: [
-                    {
-                        wordId: 'w0',
-                        text: 'الْأَمَانَةُ',
-                    },
-                ],
-            },
-        );
+        const indexed = indexScript(text);
+
+        const word = findWord(indexed, 'مَنِ');
+
+        const result = prepare(text, {
+            commentarySentenceIds: ['s1'],
+
+            protectedWordIds: [word.id],
+
+            tashkeelAdjustments: [
+                {
+                    wordId: word.id,
+                    text: 'مَنْ',
+                },
+            ],
+        });
 
         expect(result.generatedScript)
-            .toBe('[calm] الْأَمَانَةُ عَظِيمَةٌ.');
+            .toBe(text.replace(/^«/u, '«[calm] '));
     });
 
-    it('rejects replacing commentary words with synonyms', () => {
+    it('adds missing Tashkeel to editable commentary', () => {
+        const text = '«الْحَدِيثُ».\nالأمانة عظيمة.';
+
+        const indexed = indexScript(text);
+
+        const result = prepare(text, {
+            commentarySentenceIds: ['s1'],
+
+            tashkeelAdjustments: [
+                {
+                    wordId: findWord(
+                        indexed,
+                        'الأمانة',
+                    ).id,
+
+                    text: 'الْأَمَانَةُ',
+                },
+                {
+                    wordId: findWord(
+                        indexed,
+                        'عظيمة',
+                    ).id,
+
+                    text: 'عَظِيمَةٌ',
+                },
+            ],
+        });
+
+        expect(result.generatedScript).toBe(
+            '«[calm] الْحَدِيثُ».\nالْأَمَانَةُ عَظِيمَةٌ.',
+        );
+    });
+
+    it('corrects commentary Tashkeel while preserving protected words', () => {
+        const text =
+            '«مَنِ اسْتَعْمَلْنَاهُ».\n' +
+            'الْأَمَانَةَ عَظِيمَةٌ.';
+
+        const indexed = indexScript(text);
+
+        const result = prepare(text, {
+            commentarySentenceIds: ['s0', 's1'],
+
+            tashkeelAdjustments: [
+                {
+                    wordId: findWord(
+                        indexed,
+                        'مَنِ',
+                    ).id,
+
+                    text: 'مَنْ',
+                },
+                {
+                    wordId: findWord(
+                        indexed,
+                        'الْأَمَانَةَ',
+                    ).id,
+
+                    text: 'الْأَمَانَةُ',
+                },
+            ],
+        });
+
+        expect(result.generatedScript).toBe(
+            '«[calm] مَنِ اسْتَعْمَلْنَاهُ».\n' +
+            'الْأَمَانَةُ عَظِيمَةٌ.',
+        );
+    });
+
+    it('rejects replacing editable commentary words with synonyms', () => {
+        const text = '«الْحَدِيثُ».\nالأمانة عظيمة.';
+
+        const indexed = indexScript(text);
+
         expect(() =>
-            prepare('الأمانة عظيمة.', {
-                commentarySentenceIds: ['s0'],
+            prepare(text, {
+                commentarySentenceIds: ['s1'],
 
                 tashkeelAdjustments: [
                     {
-                        wordId: 'w0',
+                        wordId: findWord(
+                            indexed,
+                            'الأمانة',
+                        ).id,
+
                         text: 'الصِّدْقُ',
                     },
                 ],
@@ -231,34 +266,27 @@ describe('Arabic narration preparation', () => {
         ).toThrow();
     });
 
-    it('rejects injected narration instructions through Tashkeel changes', () => {
+    it('rejects injected narration instructions through editable Tashkeel changes', () => {
+        const text = '«الْحَدِيثُ».\nالأمانة.';
+
+        const indexed = indexScript(text);
+
         expect(() =>
-            prepare('الأمانة.', {
-                commentarySentenceIds: ['s0'],
+            prepare(text, {
+                commentarySentenceIds: ['s1'],
 
                 tashkeelAdjustments: [
                     {
-                        wordId: 'w0',
+                        wordId: findWord(
+                            indexed,
+                            'الأمانة',
+                        ).id,
+
                         text: '[whispering] الأمانة',
                     },
                 ],
             }),
         ).toThrow();
-    });
-
-    it('separates grammatical conjunctions and preserves their Tashkeel', () => {
-        const result = prepare(
-            'قَالَ وَكَتَبَ وَسَلَّمَ.',
-            {
-                conjunctionWordIds: [
-                    'w1',
-                    'w2',
-                ],
-            },
-        );
-
-        expect(result.generatedScript)
-            .toBe('[calm] قَالَ وَ كَتَبَ وَ سَلَّمَ.');
     });
 
     it('preserves words beginning with an original واو', () => {
@@ -493,26 +521,108 @@ describe('Arabic narration preparation', () => {
         );
     });
 
-    it('continues rejecting changes to protected Hadeeth text', () => {
-        const text = '«يَأْتِي بِهِ يَوْمَ الْقِيَامَةِ».';
+    it('discards attempted spelling changes to protected Hadeeth text', () => {
+        const text =
+            '«يَأْتِي بِهِ يَوْمَ الْقِيَامَةِ».';
 
-        expect(() =>
-            prepare(text, {
-                commentarySentenceIds: ['s0'],
+        const result = prepare(text, {
+            commentarySentenceIds: ['s0'],
 
-                tashkeelAdjustments: [
-                    {
-                        wordId: 'w0',
-                        text: 'يَأْتِى',
-                    },
-                ],
-            }),
-        ).toThrow(
-            expect.objectContaining({
-                code: 'INVALID_OUTPUT',
-                reason: 'PROTECTED_WORD_ADJUSTMENT',
-            }),
-        );
+            tashkeelAdjustments: [
+                {
+                    wordId: 'w0',
+                    text: 'يَأْتِى',
+                },
+            ],
+        });
+
+        expect(result.generatedScript)
+            .toBe(text.replace(/^«/u, '«[calm] '));
+    });
+
+    it('preserves protected conjunctions without inserting spaces', () => {
+        const text =
+            '«وَسَلَّمَ وَقَالَ».';
+
+        const result = prepare(text, {
+            conjunctionWordIds: ['w0', 'w1'],
+        });
+
+        expect(result.generatedScript)
+            .toBe(text.replace(/^«/u, '«[calm] '));
+    });
+
+    it('preserves original Tashkeel when the Hadeeth boundary is missing', () => {
+        const text = 'مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ.';
+
+        const result = prepare(text, {
+            commentarySentenceIds: ['s0'],
+
+            tashkeelAdjustments: [
+                {
+                    wordId: 'w0',
+                    text: 'مَنْ',
+                },
+            ],
+        });
+
+        expect(result.generatedScript)
+            .toBe('[calm] ' + text);
+    });
+
+    it('preserves text when the Hadeeth quotation is unclosed', () => {
+        const text =
+            '«مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ.';
+
+        const result = prepare(text, {
+            commentarySentenceIds: ['s0'],
+
+            tashkeelAdjustments: [
+                {
+                    wordId: 'w0',
+                    text: 'مَنْ',
+                },
+            ],
+        });
+
+        expect(result.generatedScript)
+            .toBe(text.replace(/^«/u, '«[calm] '));
+    });
+
+    it('ignores identical adjustments on protected words', () => {
+        const text = '«الْأَمَانَةُ».';
+
+        const result = prepare(text, {
+            commentarySentenceIds: ['s0'],
+
+            tashkeelAdjustments: [
+                {
+                    wordId: 'w0',
+                    text: 'الْأَمَانَةُ',
+                },
+            ],
+        });
+
+        expect(result.generatedScript)
+            .toBe(text.replace(/^«/u, '«[calm] '));
+    });
+
+    it('protects exact Unicode diacritic ordering', () => {
+        const text = '«إِنَّ».';
+
+        const result = prepare(text, {
+            commentarySentenceIds: ['s0'],
+
+            tashkeelAdjustments: [
+                {
+                    wordId: 'w0',
+                    text: 'إِنَّ',
+                },
+            ],
+        });
+
+        expect(result.generatedScript)
+            .toBe(text.replace(/^«/u, '«[calm] '));
     });
 
     it('prepares the fully vocalized Amanah narration', () => {

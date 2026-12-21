@@ -201,6 +201,51 @@ function findProtectedWords(
 }
 
 /**
+ * Determine which words are immutable before
+ * sending the narration to Gemini.
+ *
+ * The backend owns these protection rules.
+ * Gemini may extend them but cannot remove them.
+ */
+export function getNarrationProtection(
+    sentences: readonly ScriptSentence[],
+) {
+    const source = sentences
+        .map(sentence => sentence.originalText)
+        .join('');
+
+    const readOnlyWordIds = findProtectedWords(
+        source,
+        sentences,
+    );
+
+    /**
+     * Without a recognizable main Hadeeth boundary,
+     * automatic vocalization is unsafe.
+     *
+     * Delivery tags remain available.
+     */
+    const opening = source.indexOf('«');
+
+    const closing =
+        opening === -1
+            ? -1
+            : source.indexOf('»', opening + 1);
+
+    const allowTashkeelEditing =
+        opening !== -1 &&
+        closing > opening + 1 &&
+        /\p{Script=Arabic}/u.test(
+            source.slice(opening + 1, closing),
+        );
+
+    return {
+        readOnlyWordIds,
+        allowTashkeelEditing,
+    };
+}
+
+/**
  * Ensure that Gemini only modifies Arabic
  * diacritics, without changing source letters.
  */
@@ -344,34 +389,77 @@ export function prepareNarration(
         wordIds,
     );
 
-    const automaticProtection =
-        findProtectedWords(
-            source,
+    const protection =
+        getNarrationProtection(indexed);
 
-            indexed,
-        );
-
-    for (const wordId of automaticProtection) {
+    /**
+     * Merge backend-detected protection with any
+     * additional religious words identified by Gemini.
+     *
+     * Gemini cannot remove backend protection.
+     */
+    for (const wordId of protection.readOnlyWordIds) {
         protectedWords.add(wordId);
     }
 
-    const adjustments =
-        new Map<string, string>();
+    const adjustments = new Map<string, string>();
+
+    const seenAdjustments = new Set<string>();
+
+    const editableWordIds = new Set<string>();
+
+    if (protection.allowTashkeelEditing) {
+        for (const sentence of indexed) {
+            if (
+                !commentary.has(sentence.id) ||
+                excluded.has(sentence.id)
+            ) {
+                continue;
+            }
+
+            for (const word of sentence.words) {
+                if (!protectedWords.has(word.id)) {
+                    editableWordIds.add(word.id);
+                }
+            }
+        }
+    }
 
     for (const adjustment of plan.tashkeelAdjustments) {
-        if (
-            !wordIds.has(adjustment.wordId) ||
+        const { wordId, text } = adjustment;
 
-            adjustments.has(adjustment.wordId)
+        /**
+         * Invented and duplicate identifiers remain
+         * invalid provider output.
+         */
+        if (
+            !wordIds.has(wordId) ||
+            seenAdjustments.has(wordId)
         ) {
             invalid('INVALID_ADJUSTMENT_ID');
         }
 
-        adjustments.set(
-            adjustment.wordId,
+        seenAdjustments.add(wordId);
 
-            adjustment.text,
-        );
+        /**
+         * Ignore unauthorized linguistic suggestions.
+         *
+         * The source word remains untouched.
+         * Valid commentary adjustments can continue.
+         */
+        if (!editableWordIds.has(wordId)) {
+            continue;
+        }
+
+        adjustments.set(wordId, text);
+    }
+
+    /**
+     * Never insert conjunction spacing inside
+     * protected religious content.
+     */
+    for (const wordId of protectedWords) {
+        conjunctions.delete(wordId);
     }
 
     const retained: string[] = [];
@@ -379,6 +467,13 @@ export function prepareNarration(
     const expectedWords: string[] = [];
 
     const remappedIds =
+        new Map<string, string>();
+
+    /**
+* Expected original values for protected words
+* after exclusions and word reindexing.
+*/
+    const protectedOriginals =
         new Map<string, string>();
 
     for (const sentence of indexed) {
@@ -438,29 +533,50 @@ export function prepareNarration(
                 word.id,
             );
 
-            if (adjustment !== undefined) {
+            if (
+                adjustment !== undefined &&
+                adjustment !== originalWord
+            ) {
+                /**
+                 * Defensive invariant.
+                 *
+                 * Unauthorized provider suggestions have
+                 * already been discarded above.
+                 *
+                 * Reaching this condition would indicate
+                 * an internal protection failure.
+                 */
                 if (
+                    !protection.allowTashkeelEditing ||
                     !isCommentary ||
-
-                    protectedWords.has(word.id)
+                    protectedWords.has(word.id) ||
+                    !editableWordIds.has(word.id)
                 ) {
                     invalid('PROTECTED_WORD_ADJUSTMENT');
                 }
 
                 validateTashkeel(
                     originalWord,
-
                     adjustment,
                 );
 
                 spokenWord = adjustment;
             }
 
+            const finalWordId =
+                `w${expectedWords.length}`;
+
             remappedIds.set(
                 word.id,
-
-                `w${expectedWords.length}`,
+                finalWordId,
             );
+
+            if (protectedWords.has(word.id)) {
+                protectedOriginals.set(
+                    finalWordId,
+                    originalWord,
+                );
+            }
 
             if (conjunctions.has(word.id)) {
                 spokenWord = separateConjunction(
@@ -516,6 +632,44 @@ export function prepareNarration(
         )
     ) {
         invalid('REINDEX_MISMATCH');
+    }
+
+    /**
+ * Final religious text integrity verification.
+ *
+ * Compare the reindexed narration against the
+ * original protected words character-for-character.
+ *
+ * No normalization, trimming or diacritic removal
+ * is permitted during this comparison.
+ */
+    const finalWords = new Map(
+        actualWords.map(word => [
+            word.id,
+            word.text,
+        ] as const),
+    );
+
+    for (
+        const [wordId, originalWord]
+        of protectedOriginals
+    ) {
+        if (finalWords.get(wordId) !== originalWord) {
+            invalid('PROTECTED_WORD_ADJUSTMENT');
+        }
+    }
+
+    for (const sentence of sentences) {
+        const lockedIds = sentence.words
+            .filter(word =>
+                protectedOriginals.has(word.id) ||
+                !protection.allowTashkeelEditing,
+            )
+            .map(word => word.id);
+
+        if (lockedIds.length > 0) {
+            sentence.protectedWordIds = lockedIds;
+        }
     }
 
     /**

@@ -62,6 +62,12 @@ export interface ScriptSentence {
 
     words: ScriptWord[];
 
+    /**
+         * Internal metadata for immutable religious words.
+         * Never persisted or exposed in the public script.
+    */
+    protectedWordIds?: string[];
+
     status: SentenceStatus;
 
     requestId: string | null;
