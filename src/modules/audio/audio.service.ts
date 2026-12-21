@@ -233,6 +233,8 @@ export function generateAudio(
                     sentence,
 
                     config.contextualPronunciations,
+
+                    sentence.protectedWordIds,
                 ),
 
                 config,

@@ -108,6 +108,8 @@ export function applyPronunciationContext(
     sentence: ScriptSentence,
 
     rules?: PronunciationMap,
+
+    protectedWordIds: readonly string[] = [],
 ): string {
     const text =
         sentence.taggedText ||
@@ -119,6 +121,10 @@ export function applyPronunciationContext(
 
     const positions = locateWords(sentence);
 
+    const protectedIds = new Set(
+        protectedWordIds,
+    );
+
     let output = '';
 
     let cursor = 0;
@@ -129,6 +135,10 @@ export function applyPronunciationContext(
         index++
     ) {
         const position = positions[index];
+
+        if (protectedIds.has(position.word.id)) {
+            continue;
+        }
 
         const rule = rules.get(
             dictionaryKey(position.word.text),

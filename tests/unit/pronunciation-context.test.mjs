@@ -344,4 +344,40 @@ describe('Arabic WAQF and WASL pronunciation', () => {
             ),
         ).toThrow('CORRECTION_REPEATED_ALIAS');
     });
+
+    it('skips automatic contextual aliases for protected words', () => {
+        const [sentence] = prepare(
+            'فِي عُمُرِكَ؟',
+        );
+
+        const protectedWord = sentence.words[1];
+
+        const result = applyPronunciationContext(
+            sentence,
+            rules,
+            [protectedWord.id],
+        );
+
+        expect(result).toBe(
+            '[calm] فِي عُمُرِكَ؟',
+        );
+
+        expect(result).not.toContain('ʿumurik');
+    });
+
+    it('applies aliases to editable words independently of protected occurrences', () => {
+        const [sentence] = prepare(
+            'عُمُرِكَ عُمُرِكَ.',
+        );
+
+        const result = applyPronunciationContext(
+            sentence,
+            rules,
+            [sentence.words[0].id],
+        );
+
+        expect(result).toBe(
+            '[calm] عُمُرِكَ ʿumurik.',
+        );
+    });
 });
