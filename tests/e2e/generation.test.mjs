@@ -1163,7 +1163,7 @@ describe('Religious narration preparation', () => {
             );
     });
 
-    it('blocks synthesis when Gemini modifies protected Hadeeth', async () => {
+    it('discards unauthorized Hadeeth changes and synthesizes the original text', async () => {
         const text =
             '«مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ».';
 
@@ -1194,23 +1194,47 @@ describe('Religious narration preparation', () => {
             ),
         );
 
+        tts.mockImplementationOnce(
+            async () => audioResponse(
+                tone,
+                'protected-hadeeth-1',
+            ),
+        );
+
         const response = await confirmSession(
             session,
-
             preview.confirmationId,
-        ).expect(502);
+        ).expect(200);
 
-        expect(response.body.code)
-            .toBe('INVALID_OUTPUT');
+        const expectedScript =
+            '«[calm] مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ».';
 
-        expect(response.body.message)
-            .toMatch(/\p{Script=Arabic}/u);
+        expect(response.body.generatedScript)
+            .toBe(expectedScript);
+
+        expect(response.body.generatedScript)
+            .not.toContain('مَنْ');
+
+        expect(gemini)
+            .toHaveBeenCalledTimes(1);
 
         expect(tts)
             .not.toHaveBeenCalled();
 
         await session
             .post('/audio')
-            .expect(409);
+            .expect(200);
+
+        expect(tts)
+            .toHaveBeenCalledTimes(1);
+
+        const spokenText =
+            tts.mock.calls[0][0].text;
+
+        expect(spokenText)
+            .toBe(expectedScript);
+
+        expect(spokenText.replace('[calm] ', ''))
+            .toBe(text);
     });
 });
