@@ -15,6 +15,9 @@ import {
 import * as correctionController
     from '../corrections/correction.controller.ts';
 
+import { updateScript } from '../scripts/script.review.ts';
+import { retakeSentence } from '../audio/retake.service.ts';
+
 const router = Router();
 
 router.use((_req, res, next) => {
@@ -85,6 +88,16 @@ router.post(
 
     sessionController.prepareScript,
 );
+
+for (const action of ['review', 'refine']) {
+    router.post('/current/script/' + action, async (req, res) => {
+        res.json(await updateScript(sessionController.getSessionToken(req), req.body, action === 'refine'));
+    });
+}
+
+router.post('/current/audio/retake', async (req, res) => {
+    res.json(await retakeSentence(sessionController.getSessionToken(req), req.body));
+});
 
 router.get(
     '/current/events',

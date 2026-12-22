@@ -98,6 +98,9 @@ export const BUILT_IN_TAGS: NarrationTag[] = [
     'firm',
     'hopeful',
     'measured',
+    'quietly', 'loudly', 'sorrowful', 'excited', 'deeply emotional',
+    'heartfelt', 'reflective', 'assertive', 'incredulous', 'amazed',
+    'slow', 'drawn out', 'short pause',
     'pause',
 ].map(label => ({
     id: label,
@@ -368,7 +371,7 @@ export function resolveNarration(
     // A pause cannot occupy that position.
     const needsOpeningTag =
         requiredTagIds.every(
-            id => id === 'pause',
+            id => id === 'pause' || id === 'short pause',
         );
 
     const minimumPlacements =
@@ -381,8 +384,10 @@ export function resolveNarration(
 
     // Only explicitly selected personal tags
     // are available to Gemini for this run.
+    // Existing personal tags may predate an equivalent built-in label.
+    const selectedLabels = new Set(personalTags.filter(t => required.has(t.id)).map(t => t.label));
     const catalog = [
-        ...BUILT_IN_TAGS,
+        ...BUILT_IN_TAGS.filter(tag => !selectedLabels.has(tag.label) || required.has(tag.id)),
 
         ...personalTags.filter(
             tag => required.has(tag.id),

@@ -437,6 +437,8 @@ Use restrained emphasis for the title, calm reverent delivery for the sanad
 and matn, and gradual, expressive delivery for commentary. Avoid whispers,
 shouting and abrupt changes. Use pauses sparingly.
 
+Preserve the exact original spelling, spacing and Tashkeel of the narrator chain,
+blessings and Hadeeth. Never correct, remove, normalize or add a diacritic there.
 The title, entire Hadeeth and readOnlyWordIds are immutable. Only tag them.
 In protectedWordIds list only additional quoted religious words in commentary.
 Never adjust protected words. Only in editable commentary, add or correct

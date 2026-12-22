@@ -84,7 +84,8 @@ export interface CorrectionSnapshot {
 
     dictionaryAction:
     | 'create'
-    | 'update';
+    | 'update'
+        | 'session';
 
     selection: CorrectionSelection;
 

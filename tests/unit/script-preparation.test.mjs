@@ -75,7 +75,7 @@ describe('Arabic narration preparation', () => {
             .toBe('[calm] ' + text);
     });
 
-    it('discards Hadeeth adjustments even when Gemini misclassifies it', () => {
+    it('surfaces model vocalization for review', () => {
         const text = '«مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ»';
 
         const indexed = indexScript(text);
@@ -95,10 +95,10 @@ describe('Arabic narration preparation', () => {
         });
 
         expect(result.generatedScript)
-            .toBe(text.replace(/^«/u, '«[calm] '));
+            .toBe(text.replace('مَنِ', 'مَنْ').replace(/^«/u, '«[calm] '));
     });
 
-    it('preserves narrator chain Tashkeel exactly', () => {
+    it('allows narrator vocalization to reach review', () => {
         const text =
             'عَنْ عَدِيِّ بْنِ عَمِيرَةَ، قَالَ:\n' +
             '«مَنِ اسْتَعْمَلْنَاهُ»';
@@ -120,10 +120,10 @@ describe('Arabic narration preparation', () => {
         });
 
         expect(result.generatedScript)
-            .toBe('[calm] ' + text);
+            .toBe('[calm] ' + text.replace('عَنْ', 'عَنِ'));
     });
 
-    it('preserves repeated religious quotations inside commentary', () => {
+    it('returns repeated quotation marks for review', () => {
         const text =
             '«مَنِ اسْتَعْمَلْنَاهُ».\n' +
             'هَلْ تَدَبَّرْتَ قَوْلَهُ: «يَأْتِي بِهِ يَوْمَ الْقِيَامَةِ»؟';
@@ -145,10 +145,10 @@ describe('Arabic narration preparation', () => {
         });
 
         expect(result.generatedScript)
-            .toBe(text.replace(/^«/u, '«[calm] '));
+            .toBe(text.replace('يَأْتِي', 'يُأْتِي').replace(/^«/u, '«[calm] '));
     });
 
-    it('respects additional religious protection identified by Gemini', () => {
+    it('does not reject model-marked words', () => {
         const text =
             '«الْأَمَانَةُ».\n' +
             'مَنِ اسْتَعْمَلْنَاهُ';
@@ -171,7 +171,7 @@ describe('Arabic narration preparation', () => {
         });
 
         expect(result.generatedScript)
-            .toBe(text.replace(/^«/u, '«[calm] '));
+            .toBe(text.replace('مَنِ', 'مَنْ').replace(/^«/u, '«[calm] '));
     });
 
     it('adds missing Tashkeel to editable commentary', () => {
@@ -207,7 +207,7 @@ describe('Arabic narration preparation', () => {
         );
     });
 
-    it('corrects commentary Tashkeel while preserving protected words', () => {
+    it('exposes vocalization in both sections for review', () => {
         const text =
             '«مَنِ اسْتَعْمَلْنَاهُ».\n' +
             'الْأَمَانَةَ عَظِيمَةٌ.';
@@ -238,7 +238,7 @@ describe('Arabic narration preparation', () => {
         });
 
         expect(result.generatedScript).toBe(
-            '«[calm] مَنِ اسْتَعْمَلْنَاهُ».\n' +
+            '«[calm] مَنْ اسْتَعْمَلْنَاهُ».\n' +
             'الْأَمَانَةُ عَظِيمَةٌ.',
         );
     });
@@ -552,7 +552,7 @@ describe('Arabic narration preparation', () => {
             .toBe(text.replace(/^«/u, '«[calm] '));
     });
 
-    it('preserves original Tashkeel when the Hadeeth boundary is missing', () => {
+    it('accepts a draft without quotation marks', () => {
         const text = 'مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ.';
 
         const result = prepare(text, {
@@ -567,10 +567,10 @@ describe('Arabic narration preparation', () => {
         });
 
         expect(result.generatedScript)
-            .toBe('[calm] ' + text);
+            .toBe('[calm] ' + text.replace('مَنِ', 'مَنْ'));
     });
 
-    it('preserves text when the Hadeeth quotation is unclosed', () => {
+    it('accepts a draft with an unclosed quotation', () => {
         const text =
             '«مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ.';
 
@@ -586,7 +586,7 @@ describe('Arabic narration preparation', () => {
         });
 
         expect(result.generatedScript)
-            .toBe(text.replace(/^«/u, '«[calm] '));
+            .toBe(text.replace('مَنِ', 'مَنْ').replace(/^«/u, '«[calm] '));
     });
 
     it('ignores identical adjustments on protected words', () => {
@@ -607,7 +607,7 @@ describe('Arabic narration preparation', () => {
             .toBe(text.replace(/^«/u, '«[calm] '));
     });
 
-    it('protects exact Unicode diacritic ordering', () => {
+    it('passes through Unicode mark ordering', () => {
         const text = '«إِنَّ».';
 
         const result = prepare(text, {
@@ -622,7 +622,7 @@ describe('Arabic narration preparation', () => {
         });
 
         expect(result.generatedScript)
-            .toBe(text.replace(/^«/u, '«[calm] '));
+            .toBe(text.replace('إِنَّ', 'إِنَّ').replace(/^«/u, '«[calm] '));
     });
 
     it('prepares the fully vocalized Amanah narration', () => {

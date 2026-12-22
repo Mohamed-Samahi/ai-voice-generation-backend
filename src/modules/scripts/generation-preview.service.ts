@@ -1,3 +1,8 @@
+import { listVoices, listDictionaries } from '../../shared/elevenlabs/elevenlabs.resources.ts';
+import { decryptProviderKey } from '../settings/settings.service.ts';
+import type { Settings } from '../settings/settings.types.ts';
+import type { z } from 'zod';
+import type { studioVoiceSchema } from '../sessions/session.schema.ts';
 import { joinSections, prepareSections } from './narration-sections.ts';
 
 import { randomUUID } from 'node:crypto';
@@ -40,6 +45,34 @@ import type {
     GenerationSnapshot,
 } from './generation.types.ts';
 
+// Resolve overrides against this owner's provider, without updating saved settings.
+export async function recordingVoice(settings: Settings, input?: z.infer<typeof studioVoiceSchema>) {
+    const id = input?.selectedVoiceId ?? settings.selectedVoiceId;
+    if (!id) throw new AppError('VOICE_NOT_SELECTED');
+    const dictionaryId = input ? input.dictionaryId : settings.dictionaryId;
+    let name = settings.selectedVoiceName ?? null;
+    if (id !== settings.selectedVoiceId || (dictionaryId && dictionaryId !== settings.dictionaryId)) {
+        const key = decryptProviderKey(settings, 'elevenLabsApiKey');
+        const [voices, dictionaries] = await Promise.all([
+            id !== settings.selectedVoiceId ? listVoices(key) : null,
+            dictionaryId && dictionaryId !== settings.dictionaryId ? listDictionaries(key) : null,
+        ]);
+        if (voices) {
+            const voice = voices.find(item => item.id === id);
+            if (!voice) throw new AppError('VOICE_NOT_SELECTED');
+            name = voice.name;
+        }
+        if (dictionaries && !dictionaries.some(item => item.id === dictionaryId)) {
+            throw new AppError('VALIDATION');
+        }
+    }
+    return {
+        voice: { id, name, settings: { ...settings.voiceSettings, ...input?.voiceSettings } },
+        dictionaryId,
+        customDictionary: dictionaryId !== settings.dictionaryId,
+    };
+}
+
 function assertEditable(
     session: Session,
 ): void {
@@ -68,7 +101,7 @@ function toResponse(
             snapshot.confirmationId,
 
         title:
-            'تأكيد توليد التسجيل الصوتي',
+            'مراجعة النص قبل الإعداد',
 
         ...(snapshot.sections && { sections: snapshot.sections }),
         counts:
@@ -100,10 +133,10 @@ function toResponse(
         },
 
         usageNotice:
-            'سيتم احتساب الاستخدام على حساباتك الشخصية لدى Gemini وElevenLabs.',
+            'يستخدم إعداد النص Gemini. لن يُولَّد الصوت حتى تراجع النص وتؤكد التوليد.',
 
         actions: {
-            confirm: 'بدء التوليد',
+            confirm: 'إعداد النص',
 
             cancel: 'إلغاء',
         },
@@ -185,21 +218,7 @@ export function previewGeneration(
 
                 narration,
 
-                voice: {
-                    id:
-                        settings.selectedVoiceId,
-
-                    name:
-                        settings.selectedVoiceName ??
-                        null,
-
-                    settings: {
-                        ...settings.voiceSettings,
-                    },
-                },
-
-                dictionaryId:
-                    settings.dictionaryId,
+                ...await recordingVoice(settings, 'voice' in selection ? selection.voice : undefined),
 
                 counts: {
                     words:
@@ -213,6 +232,7 @@ export function previewGeneration(
                 },
             };
 
+            signal.throwIfAborted();
             session.sections = sections;
             session.originalText = text;
 

@@ -70,6 +70,7 @@ export interface ScriptSentence {
     */
     protectedWordIds?: string[];
     isMatn?: boolean;
+    section?: 'title' | 'hadeeth' | 'text';
 
     status: SentenceStatus;
 
@@ -135,6 +136,7 @@ export interface Session {
     originalText: string;
     generatedScript: string | null;
     preparationNotice?: string;
+    scriptRevision?: number;
 
     sentences: ScriptSentence[];
 

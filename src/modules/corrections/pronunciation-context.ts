@@ -68,7 +68,7 @@ function locateWords(
             end,
 
             pauseBefore:
-                tag?.[0] === '[pause] ',
+                tag?.[0] === '[pause] ' || tag?.[0] === '[short pause] ',
         };
     });
 }

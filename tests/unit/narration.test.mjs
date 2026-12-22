@@ -81,9 +81,9 @@ describe('Narration preferences', () => {
     it('normalizes case, brackets and repeated spaces', () => {
         expect(
             normalizeTagLabel(
-                '  [Deeply   Emotional]  ',
+                '  [gently   spoken]  ',
             ),
-        ).toBe('deeply emotional');
+        ).toBe('gently spoken');
     });
 
     it.each([
@@ -117,13 +117,13 @@ describe('Narration preferences', () => {
     it('prevents canonical duplicates of personal tags', () => {
         const tags = applyTagChange([], {
             action: 'add',
-            label: 'deeply emotional',
+            label: 'gently spoken',
         });
 
         expect(() =>
             applyTagChange(tags, {
                 action: 'add',
-                label: '[DEEPLY   EMOTIONAL]',
+                label: '[gently   spoken]',
             }),
         ).toThrow('TAG_DUPLICATE');
     });
@@ -142,7 +142,7 @@ describe('Narration preferences', () => {
 
                 id: tags[0].id,
 
-                label: 'heartfelt',
+                label: 'resolute',
             },
         );
 
@@ -153,7 +153,7 @@ describe('Narration preferences', () => {
             .toBe('reverent');
 
         expect(updated[0].label)
-            .toBe('heartfelt');
+            .toBe('resolute');
     });
 
     it('allows clearing required defaults for one recording', () => {
@@ -232,7 +232,7 @@ describe('Narration rendering integrity', () => {
         const tags = applyTagChange([], {
             action: 'add',
 
-            label: 'deeply emotional',
+            label: 'gently spoken',
 
             requiredByDefault: true,
         });
@@ -274,7 +274,7 @@ describe('Narration rendering integrity', () => {
         );
 
         expect(generated).toBe(
-            '[solemn] عَلَمٌ [deeply emotional] عَلَمٌ.\n[تنبيه] عِلْمٌ.',
+            '[solemn] عَلَمٌ [gently spoken] عَلَمٌ.\n[تنبيه] عِلْمٌ.',
         );
 
         expect(

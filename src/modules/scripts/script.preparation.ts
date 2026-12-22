@@ -22,15 +22,6 @@ import {
     renderScript,
 } from './script.text.ts';
 
-/**
- * Only ordinary Arabic vowel marks,
- * Shadda and Sukun may be modified.
- *
- * Hamza, Arabic letters and other marks
- * remain part of the immutable spelling.
- */
-const TASHKEEL = /[\u064B-\u0652]/gu;
-
 const ARABIC_WORD =
     /^(?=[\s\S]*\p{L})[\p{Script=Arabic}\p{M}]+$/u;
 
@@ -38,12 +29,6 @@ function invalid(
     reason: InvalidOutputReason,
 ): never {
     throw new InvalidOutputError(reason);
-}
-
-function removeTashkeel(
-    text: string,
-): string {
-    return text.replace(TASHKEEL, '');
 }
 
 /**
@@ -277,57 +262,6 @@ export function getNarrationProtection(
 }
 
 /**
- * Ensure that Gemini only modifies Arabic
- * diacritics, without changing source letters.
- */
-function validateTashkeel(
-    original: string,
-    proposed: string,
-): void {
-    /**
-     * Gemini may return an already vocalized word
-     * without changing any of its characters.
-     *
-     * An identical adjustment has no effect and
-     * should not invalidate the complete narration.
-     */
-    if (proposed === original) {
-        return;
-    }
-
-    if (
-        !proposed ||
-        proposed.length > original.length * 3 + 4 ||
-        !ARABIC_WORD.test(original) ||
-        !ARABIC_WORD.test(proposed) ||
-        /^\p{M}/u.test(proposed) ||
-        removeTashkeel(original) !==
-        removeTashkeel(proposed)
-    ) {
-        invalid('INVALID_TASHKEEL');
-    }
-
-    for (
-        const match of
-        proposed.matchAll(/[\u064B-\u0652]+/gu)
-    ) {
-        const marks = match[0];
-
-        const vowels = marks.replace(
-            /\u0651/gu,
-            '',
-        );
-
-        if (
-            vowels.length > 1 ||
-            new Set(marks).size !== marks.length
-        ) {
-            invalid('CONFLICTING_TASHKEEL');
-        }
-    }
-}
-
-/**
  * Gemini identifies the grammatical conjunction.
  *
  * The backend inserts the space while preserving
@@ -442,28 +376,13 @@ export function prepareNarration(
         protectedWords.add(wordId);
     }
 
+    // Only letters establish word identity. All vocalization decisions are
+    // presented to the user, including those inside the Hadeeth.
+    const letters = (token: string) => token.match(/\p{L}/gu)?.join('');
+    const originals = new Map(indexed.flatMap(s => s.words.map(w => [w.id, w.text] as const)));
     const adjustments = new Map<string, string>();
 
     const seenAdjustments = new Set<string>();
-
-    const editableWordIds = new Set<string>();
-
-    if (protection.allowTashkeelEditing) {
-        for (const sentence of indexed) {
-            if (
-                !commentary.has(sentence.id) ||
-                excluded.has(sentence.id)
-            ) {
-                continue;
-            }
-
-            for (const word of sentence.words) {
-                if (!protectedWords.has(word.id)) {
-                    editableWordIds.add(word.id);
-                }
-            }
-        }
-    }
 
     for (const adjustment of plan.tashkeelAdjustments) {
         const { wordId, text } = adjustment;
@@ -481,16 +400,13 @@ export function prepareNarration(
 
         seenAdjustments.add(wordId);
 
-        /**
-         * Ignore unauthorized linguistic suggestions.
-         *
-         * The source word remains untouched.
-         * Valid commentary adjustments can continue.
-         */
-        if (!editableWordIds.has(wordId)) {
-            continue;
+        // Validate the token shape only. Vocalization belongs to the prompt
+        // and the human review step, including the supplied Hadeeth.
+        if (!ARABIC_WORD.test(text)) invalid('INVALID_WORD');
+        if (letters(originals.get(wordId)!) !== letters(text)) {
+            if (protectedWords.has(wordId)) continue;
+            invalid('INVALID_WORD');
         }
-
         adjustments.set(wordId, text);
     }
 
@@ -509,12 +425,7 @@ export function prepareNarration(
     const remappedIds =
         new Map<string, string>();
 
-    /**
-* Expected original values for protected words
-* after exclusions and word reindexing.
-*/
-    const protectedOriginals =
-        new Map<string, string>();
+    const protectedOriginals = new Set<string>();
 
     for (const sentence of indexed) {
         const isExcluded = excluded.has(
@@ -567,41 +478,7 @@ export function prepareNarration(
                 word.start,
             );
 
-            let spokenWord = originalWord;
-
-            const adjustment = adjustments.get(
-                word.id,
-            );
-
-            if (
-                adjustment !== undefined &&
-                adjustment !== originalWord
-            ) {
-                /**
-                 * Defensive invariant.
-                 *
-                 * Unauthorized provider suggestions have
-                 * already been discarded above.
-                 *
-                 * Reaching this condition would indicate
-                 * an internal protection failure.
-                 */
-                if (
-                    !protection.allowTashkeelEditing ||
-                    !isCommentary ||
-                    protectedWords.has(word.id) ||
-                    !editableWordIds.has(word.id)
-                ) {
-                    invalid('PROTECTED_WORD_ADJUSTMENT');
-                }
-
-                validateTashkeel(
-                    originalWord,
-                    adjustment,
-                );
-
-                spokenWord = adjustment;
-            }
+            let spokenWord = adjustments.get(word.id) ?? originalWord;
 
             const finalWordId =
                 `w${expectedWords.length}`;
@@ -612,10 +489,7 @@ export function prepareNarration(
             );
 
             if (protectedWords.has(word.id)) {
-                protectedOriginals.set(
-                    finalWordId,
-                    originalWord,
-                );
+                protectedOriginals.add(finalWordId);
             }
 
             if (conjunctions.has(word.id)) {
@@ -647,13 +521,6 @@ export function prepareNarration(
     }
 
     const narrationText = retained.join('');
-    if (sections) {
-        const original = joinSections({ ...sections, text: '' });
-        if (narrationText !== original && !narrationText.startsWith(original + '\n')) {
-            invalid('PROTECTED_WORD_ADJUSTMENT');
-        }
-    }
-
     /**
      * Re-index the actual spoken text.
      *
@@ -680,33 +547,10 @@ export function prepareNarration(
         invalid('REINDEX_MISMATCH');
     }
 
-    /**
- * Final religious text integrity verification.
- *
- * Compare the reindexed narration against the
- * original protected words character-for-character.
- *
- * No normalization, trimming or diacritic removal
- * is permitted during this comparison.
- */
-    const finalWords = new Map(
-        actualWords.map(word => [
-            word.id,
-            word.text,
-        ] as const),
-    );
-
-    for (
-        const [wordId, originalWord]
-        of protectedOriginals
-    ) {
-        if (finalWords.get(wordId) !== originalWord) {
-            invalid('PROTECTED_WORD_ADJUSTMENT');
-        }
-    }
-
     for (const sentence of sentences) {
-        if (protection.roles.get(sentence.id) === 'hadeeth') {
+        const role = protection.roles.get(sentence.id);
+        sentence.section = role === 'commentary' ? 'text' : role;
+        if (role === 'hadeeth') {
             sentence.isMatn = true;
         }
         const lockedIds = sentence.words

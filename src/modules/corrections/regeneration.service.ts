@@ -37,7 +37,7 @@ import type {
 } from '../sessions/session.types.ts';
 
 import {
-    getPreviousRequestIds,
+    getPreviousRequestIds, getNextRequestIds,
 } from '../audio/audio.stitching.ts';
 
 import {
@@ -284,8 +284,7 @@ export function applyCorrection(
                     );
 
                 if (
-                    settings.dictionaryId !==
-                    snapshot.dictionaryId
+                    (snapshot.dictionaryAction !== 'session' && settings.dictionaryId !== snapshot.dictionaryId)
                 ) {
                     throw new AppError(
                         'CORRECTION_PREVIEW_STALE',
@@ -406,8 +405,7 @@ export function applyCorrection(
                     }
                 } else {
                     if (
-                        settings.dictionaryId !==
-                        snapshot.dictionaryId ||
+                        (snapshot.dictionaryAction !== 'session' && settings.dictionaryId !== snapshot.dictionaryId) ||
 
                         settings.revision !==
                         snapshot.settingsRevision
@@ -495,6 +493,7 @@ export function applyCorrection(
                                     speechConfig,
 
                                 previousRequestIds,
+                                nextRequestIds: getNextRequestIds(working, sentence.index),
 
                                 maxBytes,
 
@@ -602,7 +601,7 @@ export function applyCorrection(
 
                     signal.throwIfAborted();
 
-                    if (proposal.contextualRules.length) {
+                    if (snapshot.dictionaryAction !== 'session' && proposal.contextualRules.length) {
                         await withAccountLock(
                             ownerId,
 

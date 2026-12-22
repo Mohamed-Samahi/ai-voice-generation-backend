@@ -14,6 +14,16 @@ const catalog = {
         'حدث خطأ داخلي. يرجى المحاولة لاحقًا.',
     ],
 
+    TAGS_ONLY: [
+        422, 'stop', 'يمكنك تعديل توجيهات الإلقاء فقط مع الحفاظ على نص الجملة.',
+    ],
+    SCRIPT_TAGS: [
+        422, 'stop',
+        'راجع التوجيهات بين الأقواس. ضع توجيهًا معتمدًا قبل الكلمة وابدأ بتوجيه غير الوقفة.',
+    ],
+    SCRIPT_STALE: [
+        409, 'stop', 'تغيّرت نسخة النص أو التسجيل. حدّث الجلسة قبل المتابعة.',
+    ],
     VALIDATION: [
         422,
         'stop',
@@ -747,8 +757,7 @@ export type InvalidOutputReason =
     | 'GEMINI_SCHEMA_MISMATCH'
     | 'UNKNOWN_IDENTIFIER'
     | 'DUPLICATE_IDENTIFIER'
-    | 'INVALID_TASHKEEL'
-    | 'CONFLICTING_TASHKEEL'
+    | 'INVALID_WORD'
     | 'INVALID_CONJUNCTION'
     | 'EMPTY_CONJUNCTION'
     | 'SOURCE_MISMATCH'
@@ -756,7 +765,6 @@ export type InvalidOutputReason =
     | 'CONFLICTING_SENTENCE_CLASSIFICATION'
     | 'EXCLUDED_SENTENCE_CONFLICT'
     | 'WORD_OFFSET_MISMATCH'
-    | 'PROTECTED_WORD_ADJUSTMENT'
     | 'NO_RETAINED_SENTENCES'
     | 'REINDEX_MISMATCH'
     | 'INVALID_TAG_TARGET'

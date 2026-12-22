@@ -53,3 +53,15 @@ export function getPreviousRequestIds(
 
     return requestIds;
 }
+
+export function getNextRequestIds(sentences: ScriptSentence[], index: number): string[] {
+    const ids: string[] = [];
+    const now = Date.now();
+    for (const sentence of sentences.slice(index + 1, index + 1 + MAX_REQUEST_IDS)) {
+        if (sentence.status !== 'completed' || !sentence.requestId || !sentence.generatedAt) break;
+        const age = now - sentence.generatedAt.getTime();
+        if (age < 0 || age >= REQUEST_ID_TTL_MS) break;
+        ids.push(sentence.requestId);
+    }
+    return ids;
+}

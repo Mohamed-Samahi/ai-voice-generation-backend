@@ -125,12 +125,12 @@ export function correctionSummary(
             requiresCreationConfirmation:
                 create,
 
-            message:
+            message: snapshot.dictionaryAction === 'session' ? 'سيُطبّق التصحيح على هذا التسجيل فقط.' :
                 create
                     ? 'سيتم إنشاء قاموس نطق جديد على حسابك في ElevenLabs وإضافة التصحيحات إليه.'
                     : 'سيتم تحديث قاموس النطق المحدد على حسابك في ElevenLabs.',
 
-            futureEffect:
+            futureEffect: snapshot.dictionaryAction === 'session' ? 'لن يتغيّر قاموس الحساب.' :
                 'قد تؤثر هذه التصحيحات على نطق الكلمات نفسها في التسجيلات المستقبلية.',
         },
 

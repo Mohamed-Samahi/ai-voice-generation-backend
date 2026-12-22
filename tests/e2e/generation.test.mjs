@@ -525,7 +525,7 @@ describe('Complete narration workflow', () => {
                 tagChange: {
                     action: 'add',
 
-                    label: 'deeply emotional',
+                    label: 'gently spoken',
 
                     requiredByDefault: true,
                 },
@@ -572,7 +572,7 @@ describe('Complete narration workflow', () => {
         ).expect(200);
 
         expect(prepared.body.generatedScript)
-            .toContain('[deeply emotional]');
+            .toContain('[gently spoken]');
 
         // Change the voice before the first TTS
         // request to verify confirmation locking.
@@ -636,7 +636,7 @@ describe('Complete narration workflow', () => {
             tts.mock.calls[1][0];
 
         expect(failedSpeech.text)
-            .toContain('[deeply emotional]');
+            .toContain('[gently spoken]');
 
         await api
             .patch(`${BASE}/settings`)
@@ -646,7 +646,7 @@ describe('Complete narration workflow', () => {
 
                     id: tag.id,
 
-                    label: 'heartfelt',
+                    label: 'resolute',
                 },
             })
             .expect(200);
@@ -685,10 +685,10 @@ describe('Complete narration workflow', () => {
             .toBe(failedSpeech.text);
 
         expect(retriedSpeech.text)
-            .toContain('[deeply emotional]');
+            .toContain('[gently spoken]');
 
         expect(retriedSpeech.text)
-            .not.toContain('[heartfelt]');
+            .not.toContain('[resolute]');
 
         expect(tts.mock.calls[2][2].pathname)
             .toContain('/voice-test');
@@ -1268,7 +1268,7 @@ describe('Religious narration preparation', () => {
             );
     });
 
-    it('discards unauthorized Hadeeth changes and synthesizes the original text', async () => {
+    it('allows vocalization edits through preparation before explicit synthesis', async () => {
         const text =
             '«مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ».';
 
@@ -1312,13 +1312,13 @@ describe('Religious narration preparation', () => {
         ).expect(200);
 
         const expectedScript =
-            '«[calm] مَنِ اسْتَعْمَلْنَاهُ مِنْكُمْ».';
+            '«[calm] مَنْ اسْتَعْمَلْنَاهُ مِنْكُمْ».';
 
         expect(response.body.generatedScript)
             .toBe(expectedScript);
 
         expect(response.body.generatedScript)
-            .not.toContain('مَنْ');
+            .toContain('مَنْ');
 
         expect(gemini)
             .toHaveBeenCalledTimes(1);
@@ -1340,6 +1340,31 @@ describe('Religious narration preparation', () => {
             .toBe(expectedScript);
 
         expect(spokenText.replace('[calm] ', ''))
-            .toBe(text);
+            .toBe(text.replace('مَنِ','مَنْ'));
     });
+});
+
+it('retakes one tagged sentence between adjacent request IDs and rejects stale changes', async () => {
+    const session = await createSession('القول');
+    const sections = {title:'القول',hadeeth:'الدين النصيحة.',text:'تأمل المعنى.'};
+    const preview = await previewSession(session,sections);
+    await confirmSession(session,preview.confirmationId).expect(200);
+    await session.post('/script/review').send({
+        scriptRevision:1,sections:{...sections,title:'[calm] القول'},
+    }).expect(200);
+    tts.mockImplementation(async () => audioResponse(tone,'req-'+tts.mock.calls.length));
+    await session.post('/audio').expect(200);
+    expect(tts).toHaveBeenCalledTimes(3);
+    const retake = {audioRevision:1,sentenceId:'s1',taggedText:'[firm] الدين النصيحة.'};
+    await session.post('/audio/retake').send({...retake,taggedText:'[firm] كلام آخر.'}).expect(422);
+    expect(tts).toHaveBeenCalledTimes(3);
+    const {body} = await session.post('/audio/retake').send(retake).expect(200);
+    expect(body.audioRevision).toBe(2);
+    expect(body.sentences[1].taggedText.trim()).toBe(retake.taggedText);
+    expect(tts.mock.calls.at(-1)[0]).toMatchObject({
+        previous_request_ids:['req-1'],next_request_ids:['req-3'],
+    });
+    await session.post('/audio/retake').send(retake).expect(409);
+    expect(tts).toHaveBeenCalledTimes(4);
+    await session.get('/audio').expect(200);
 });

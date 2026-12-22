@@ -29,6 +29,7 @@ export interface GenerationSnapshot {
     };
 
     dictionaryId: string | null;
+    customDictionary?: boolean;
 
     counts: {
         words: number;

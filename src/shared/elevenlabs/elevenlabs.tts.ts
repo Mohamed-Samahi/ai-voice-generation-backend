@@ -36,6 +36,7 @@ export interface SpeechRequest {
     config: SpeechConfig;
 
     previousRequestIds: string[];
+    nextRequestIds?: string[];
 
     maxBytes: number;
 
@@ -191,6 +192,9 @@ export async function synthesizeSpeech(
                     }
                 ),
 
+                ...(request.nextRequestIds?.length && {
+                    next_request_ids: request.nextRequestIds.slice(0, 3),
+                }),
                 ...(previousRequestIds.length > 0 && {
                     previous_request_ids:
                         previousRequestIds.slice(-3),

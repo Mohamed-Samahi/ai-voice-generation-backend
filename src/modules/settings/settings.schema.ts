@@ -13,14 +13,14 @@ const apiKeySchema = z.string()
     .refine(value => !value.includes('*'))
     .nullable();
 
-const resourceIdSchema = z.string()
+export const resourceIdSchema = z.string()
     .trim()
     .min(1)
     .max(128)
     .regex(/^[a-zA-Z0-9_-]+$/)
     .nullable();
 
-const voiceSettingsSchema = z.strictObject({
+export const voiceSettingsSchema = z.strictObject({
     stability: z.number()
         .min(0)
         .max(1)

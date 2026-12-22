@@ -41,13 +41,21 @@ export const retrySchema = z.object({
     }),
 });
 
+import { resourceIdSchema, voiceSettingsSchema } from '../settings/settings.schema.ts';
+
+export const studioVoiceSchema = z.strictObject({
+    selectedVoiceId: resourceIdSchema.unwrap(),
+    dictionaryId: resourceIdSchema,
+    voiceSettings: voiceSettingsSchema,
+});
+
 const options = {
     deliveryStyle: deliveryStyleSchema.optional(),
     requiredTagIds: requiredTagIdsSchema.optional(),
 };
 
 export const generationPreviewSchema = z.union([
-    z.strictObject({ ...sections, ...options }).refine(withinLimit),
+    z.strictObject({ ...sections, ...options, voice: studioVoiceSchema.optional() }).refine(withinLimit),
     z.strictObject({ text: arabic.optional(), ...options }),
 ]);
 

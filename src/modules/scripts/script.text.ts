@@ -160,7 +160,7 @@ export function renderScript(
 
         if (
             wordId === 'w0' &&
-            tag === 'pause'
+            (tag === 'pause' || tag === 'short pause')
         ) {
             throw new InvalidOutputError(
                 'OPENING_PAUSE',

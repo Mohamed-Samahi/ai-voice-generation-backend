@@ -568,15 +568,20 @@ export function commitAudioRevision(
         );
     }
 
-    if (session.status === 'approved') {
-        throw new AppError(
-            'ALREADY_APPROVED',
-        );
-    }
+    return replaceRevision(entry, input, new Set(snapshot.selection.sentenceIds));
+}
 
-    const expected = new Set(
-        snapshot.selection.sentenceIds,
-    );
+export function commitRetake(token: string, input: AudioRevisionInput) {
+    const entry = getEntry(token);
+    const { session } = entry;
+    if (session.status !== 'reviewing' || session.correction || session.audioRevision !== input.sourceRevision ||
+        input.replacements.size !== 1) throw new AppError('SCRIPT_STALE');
+    return replaceRevision(entry, input, new Set(input.replacements.keys()));
+}
+
+function replaceRevision(entry: SessionEntry, input: AudioRevisionInput, expected: Set<string>) {
+    const { session } = entry;
+    if (session.status === 'approved') throw new AppError('ALREADY_APPROVED');
 
     if (
         !input.finalAudio.length ||

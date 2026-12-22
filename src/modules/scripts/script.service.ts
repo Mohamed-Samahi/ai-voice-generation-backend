@@ -47,7 +47,7 @@ const recoverable = new Set<InvalidOutputReason | 'TAG_REQUIRED_MISSING'>([
     'TAG_REQUIRED_MISSING',
     'GEMINI_INVALID_JSON', 'GEMINI_SCHEMA_MISMATCH', 'GEMINI_EMPTY_OUTPUT',
     'GEMINI_MAX_TOKENS', 'UNKNOWN_IDENTIFIER', 'DUPLICATE_IDENTIFIER',
-    'INVALID_ADJUSTMENT_ID', 'INVALID_TASHKEEL', 'CONFLICTING_TASHKEEL',
+    'INVALID_ADJUSTMENT_ID', 'INVALID_WORD',
     'INVALID_CONJUNCTION', 'EMPTY_CONJUNCTION', 'INVALID_TAG_TARGET',
     'INVALID_TAG_PLACEMENT', 'MISSING_OPENING_TAG', 'OPENING_PAUSE',
 ]);
@@ -58,7 +58,7 @@ function localPlan(sentences: ScriptSentence[], { narration }: GenerationSnapsho
         auto: 'calm', calm: 'calm', balanced: 'measured',
         emotional: 'emotional', energetic: 'firm',
     }[narration.deliveryStyle];
-    const opening = required.find(id => id !== 'pause') ?? styleTag;
+    const opening = required.find(id => id !== 'pause' && id !== 'short pause') ?? styleTag;
     const tags = [opening, ...required.filter(id => id !== opening)];
     // Prefer sentence boundaries. Preview has already checked capacity.
     const targets = [
@@ -102,13 +102,15 @@ async function prepareReviewedScript(
     }
 }
 
-const toResponse = (
+export const toResponse = (
     session: Session,
 ) => ({
     sessionId: session.id,
 
     status: session.status,
     preparationNotice: session.preparationNotice,
+    scriptRevision: session.scriptRevision ?? 0,
+    catalog: session.confirmedGeneration?.narration.catalog,
 
     generatedScript:
         session.generatedScript,
@@ -118,11 +120,15 @@ const toResponse = (
             id,
             index,
             originalText,
+            taggedText,
+            section,
             words,
         }) => ({
             id,
             index,
             originalText,
+            taggedText,
+            section,
             words,
         }),
     ),
@@ -186,11 +192,7 @@ export function prepareScript(
                     const prepared = await prepareReviewedScript(snapshot, apiKey, signal);
                     signal.throwIfAborted();
 
-                    /**
-                     * Commit only after every
-                     * linguistic and structural
-                     * validation has passed.
-                     */
+                    session.scriptRevision = 1;
                     session.preparationNotice = prepared.notice;
                     session.sentences =
                         prepared.sentences;

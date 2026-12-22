@@ -42,13 +42,13 @@ async function createPersonalTag(
 describe('Personal narration settings', () => {
     it('creates, selects, renames and removes a personal tag', async () => {
         const tag = await createPersonalTag(
-            '[Deeply Emotional]',
+            '[gently spoken]',
 
             true,
         );
 
         expect(tag.label)
-            .toBe('deeply emotional');
+            .toBe('gently spoken');
 
         expect(tag.requiredByDefault)
             .toBe(true);
@@ -64,7 +64,7 @@ describe('Personal narration settings', () => {
                 {
                     id: tag.id,
 
-                    label: 'deeply emotional',
+                    label: 'gently spoken',
                 },
             ]);
 
@@ -76,7 +76,7 @@ describe('Personal narration settings', () => {
 
                     id: tag.id,
 
-                    label: 'heartfelt',
+                    label: 'resolute',
 
                     requiredByDefault: false,
                 },
@@ -87,7 +87,7 @@ describe('Personal narration settings', () => {
             .toEqual({
                 id: tag.id,
 
-                label: 'heartfelt',
+                label: 'resolute',
 
                 requiredByDefault: false,
             });
@@ -108,7 +108,7 @@ describe('Personal narration settings', () => {
         );
 
         expect(selected.requiredTags[0].label)
-            .toBe('heartfelt');
+            .toBe('resolute');
 
         const removed = await api
             .patch(SETTINGS)
@@ -183,7 +183,7 @@ describe('Personal narration settings', () => {
 
     it('rejects duplicate personal labels after normalization', async () => {
         await createPersonalTag(
-            'deeply emotional',
+            'gently spoken',
         );
 
         const result = await api
@@ -192,7 +192,7 @@ describe('Personal narration settings', () => {
                 tagChange: {
                     action: 'add',
 
-                    label: '[DEEPLY EMOTIONAL]',
+                    label: '[gently spoken]',
                 },
             })
             .expect(409);
@@ -255,7 +255,7 @@ describe('Personal narration settings', () => {
             .not.toHaveBeenCalled();
     });
 
-    it('discards unauthorized Gemini adjustments without failing script preparation', async () => {
+    it('returns model vocalization for review without starting speech', async () => {
         const text =
             '«مَنِ اسْتَعْمَلْنَاهُ».\n' +
             'الأمانة عظيمة.';
@@ -306,7 +306,7 @@ describe('Personal narration settings', () => {
             .toBe('prepared');
 
         expect(response.body.generatedScript).toBe(
-            '«[calm] مَنِ اسْتَعْمَلْنَاهُ».\n' +
+            '«[calm] مَنْ اسْتَعْمَلْنَاهُ».\n' +
             'الْأَمَانَةُ عَظِيمَةٌ.',
         );
 
@@ -377,7 +377,7 @@ describe('Narration provider safeguards', () => {
 
     it('keeps personal tag labels outside Gemini system instructions', async () => {
         const tag = await createPersonalTag(
-            'deeply emotional',
+            'gently spoken',
         );
 
         const session = await createSession();
@@ -418,7 +418,7 @@ describe('Narration provider safeguards', () => {
         );
 
         expect(instructions)
-            .not.toContain('deeply emotional');
+            .not.toContain('gently spoken');
 
         expect(data.requiredTagIds)
             .toEqual([tag.id]);
@@ -427,7 +427,7 @@ describe('Narration provider safeguards', () => {
             .toContainEqual({
                 id: tag.id,
 
-                label: 'deeply emotional',
+                label: 'gently spoken',
             });
     });
 

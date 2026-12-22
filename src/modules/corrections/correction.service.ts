@@ -204,12 +204,13 @@ export function previewCorrection(
                 );
             }
 
+            const scoped = session.confirmedGeneration?.customDictionary;
             const recordingDictionaryId =
                 session.speechConfig
                     ?.dictionaryId;
 
             if (
-                recordingDictionaryId &&
+                !scoped && recordingDictionaryId &&
                 recordingDictionaryId !==
                 settings.dictionaryId
             ) {
@@ -231,16 +232,13 @@ export function previewCorrection(
                 credentialVersion:
                     settings.credentialVersion,
 
-                dictionaryId:
-                    settings.dictionaryId,
+                dictionaryId: scoped ? recordingDictionaryId ?? null : settings.dictionaryId,
 
-                dictionaryVersionId:
-                    settings.dictionaryVersionId ??
+                dictionaryVersionId: scoped ? session.speechConfig?.dictionaryVersionId ?? null : settings.dictionaryVersionId ??
                     session.dictionaryVersionId ??
                     null,
 
-                dictionaryAction:
-                    settings.dictionaryId
+                dictionaryAction: scoped ? 'session' : settings.dictionaryId
                         ? 'update'
                         : 'create',
 
@@ -306,6 +304,7 @@ async function prepareCorrectionContext(
             snapshot.selection,
         );
 
+    if (snapshot.dictionaryAction === 'session') return selection;
     if (!snapshot.dictionaryId) {
         const dictionaries =
             await listDictionaries(
@@ -556,8 +555,7 @@ export function confirmCorrection(
                         settings.credentialVersion !==
                         snapshot.credentialVersion ||
 
-                        settings.dictionaryId !==
-                        snapshot.dictionaryId
+                        (snapshot.dictionaryAction !== 'session' && settings.dictionaryId !== snapshot.dictionaryId)
                     ) {
                         throw new AppError(
                             'CORRECTION_PREVIEW_STALE',
@@ -612,6 +610,12 @@ export function confirmCorrection(
 
                     signal.throwIfAborted();
 
+                    // Recording overrides never create or modify an account dictionary.
+                    if (snapshot.dictionaryAction === 'session') {
+                        for (const item of aliases) {
+                            item.contextual ??= {word:item.originalWord,waqf:item.alias,wasl:item.alias};
+                        }
+                    }
                     const corrections = aliases
                         .filter(alias => !alias.contextual)
                         .map(alias => ({

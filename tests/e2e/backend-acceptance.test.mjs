@@ -664,7 +664,7 @@ describe('Backend business acceptance', () => {
                 voiceId: 'voice-test',
 
                 tagLabel:
-                    'deeply emotional',
+                    'gently spoken',
 
                 forbiddenTag:
                     'reverent',
@@ -691,7 +691,7 @@ describe('Backend business acceptance', () => {
                     'reverent',
 
                 forbiddenTag:
-                    'deeply emotional',
+                    'gently spoken',
             },
         );
 
