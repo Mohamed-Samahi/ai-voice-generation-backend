@@ -54,6 +54,66 @@ afterEach(() => {
 });
 
 describe('Selective audio regeneration', () => {
+    it('uses a manual alias for all selected occurrences without repeating Gemini', async () => {
+        const { session, stored } = await seedRecording(3);
+        const reference = await proposeCorrection(session, stored, ['w0', 'w5']);
+        const body = { ...reference, edits: [{ wordId: 'w5', alias: 'Aalam' }] };
+
+        await session.post(APPLY).send(body).expect(200);
+        await session.post(APPLY).send(body).expect(200);
+
+        expect(gemini).toHaveBeenCalledTimes(1);
+        expect(dictionaryWrite).toHaveBeenCalledTimes(1);
+        expect(dictionaryWrite.mock.calls[0][0].rules).toEqual([
+            expect.objectContaining({ string_to_replace: 'عَلَمٌ', alias: 'Aalam' }),
+        ]);
+        expect(tts).toHaveBeenCalledTimes(2);
+        for (const sentence of stored.sentences.slice(0, 2)) {
+            expect(sentence.correctionAttempts.at(-1).suggestedPronunciation).toBe('Aalam');
+            expect(sentence.originalText).toContain('عَلَمٌ');
+        }
+    });
+
+    it('rejects invalid edits before writes and keeps the proposal available', async () => {
+        const { session, stored } = await seedRecording();
+        const reference = await proposeCorrection(session, stored, ['w0']);
+        const edited = { wordId: 'w0', alias: 'Aalam' };
+        for (const edits of [
+            [{ ...edited, wordId: 'w1' }],
+            [{ ...edited, originalWord: 'تغيير' }],
+            [{ ...edited, alias: 'عَلَمٌ' }],
+            [{ ...edited, alias: '[pause]' }],
+            [{ wordId: 'w0', waqf: 'Aalam', wasl: 'Aalamun' }],
+            [edited, edited],
+        ]) {
+            await session.post(APPLY).send({ ...reference, edits }).expect(422);
+        }
+        expect(dictionaryWrite).not.toHaveBeenCalled();
+        expect(tts).not.toHaveBeenCalled();
+        expect(stored.audioRevision).toBe(1);
+        await session.post(APPLY).send({ ...reference, edits: [edited] }).expect(200);
+        expect(gemini).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses the edited connected reading and saves both contextual variants', async () => {
+        const { session, stored } = await seedRecording();
+        const preview = await session.post('/corrections/preview').send({ wordIds: ['w0'] }).expect(200);
+        const { confirmationId, audioRevision } = preview.body;
+        const reference = { confirmationId, audioRevision };
+        gemini.mockImplementationOnce(async () => correctionResponse([
+            { wordId: 'w0', waqf: 'Alam', wasl: 'Alamun' },
+        ]));
+        await session.post('/corrections/confirm').send(reference).expect(200);
+        const edit = { wordId: 'w0', waqf: 'Aalam', wasl: 'Aalamun' };
+        await session.post(APPLY).send({ ...reference, edits: [edit] }).expect(200);
+        expect(tts.mock.calls[0][0].text).toContain('Aalamun');
+        expect([...stored.speechConfig.contextualPronunciations.values()]).toEqual([
+            expect.objectContaining({ waqf: edit.waqf, wasl: edit.wasl }),
+        ]);
+        expect(dictionaryWrite).not.toHaveBeenCalled();
+        expect(gemini).toHaveBeenCalledTimes(1);
+    });
+
     it('generates ten initial sentences with exactly ten synthesis requests', async () => {
         const session = await preparedSession(
             Array(10)

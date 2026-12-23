@@ -52,10 +52,12 @@ import {
 } from './correction.schema.ts';
 
 import type {
+    ApplyCorrectionInput,
     ConfirmCorrectionInput,
 } from './correction.schema.ts';
 
 import type {
+    ProposedAlias,
     CorrectionSelection,
     CorrectionSnapshot,
     CorrectionProposal,
@@ -76,6 +78,8 @@ import {
 import {
     dictionaryKey,
 } from '../dictionaries/dictionary.match.ts';
+
+import { validateCorrectionOutput } from './correction.validation.ts';
 
 function assertReviewable(
     token: string,
@@ -402,6 +406,82 @@ async function prepareCorrectionContext(
     return selection;
 }
 
+function buildProposal(snapshot: CorrectionSnapshot, aliases: ProposedAlias[]): CorrectionProposal {
+    const local = snapshot.dictionaryAction === 'session';
+    const pairs = new Map<string, NonNullable<ProposedAlias['contextual']>>();
+    const rules: { text: string; alias: string }[] = [];
+
+    for (const item of aliases) {
+        const { originalWord: word, alias, contextual } = item;
+        if (contextual || local) {
+            // A recording-only alias stays local even when the user edits it.
+            pairs.set(dictionaryKey(word), contextual ?? { word, waqf: alias, wasl: alias });
+        } else {
+            rules.push({ text: word, alias });
+        }
+    }
+
+    return {
+        aliases,
+        contextualRules: [...pairs.values()],
+        dictionaryUpdate: {
+            credentialVersion: snapshot.credentialVersion,
+            dictionaryId: snapshot.dictionaryId,
+            versionId: snapshot.dictionaryVersionId,
+            allowCreation: snapshot.allowCreation === true,
+            corrections: rules.length
+                ? planDictionaryMutations([], rules).mutations.map(({ text, alias }) => ({ text, alias }))
+                : [],
+        },
+    };
+}
+
+// The client can change only pronunciation values on a confirmed suggestion.
+// Original text, reading mode, destinations and sentence IDs belong to the snapshot.
+export function reviewedCorrection(
+    snapshot: CorrectionSnapshot,
+    edits: ApplyCorrectionInput['edits'],
+): CorrectionProposal {
+    const original = snapshot.proposal;
+    if (!original) throw new AppError('CORRECTION_PREVIEW_STALE');
+    if (!edits?.length) return original;
+
+    const byId = new Map(original.aliases.map(item => [item.wordId, item]));
+    const changes = new Map<string, NonNullable<ApplyCorrectionInput['edits']>[number]>();
+    for (const edit of edits) {
+        const item = byId.get(edit.wordId);
+        if (!item || Boolean(item.contextual) !== ('waqf' in edit)) {
+            throw new AppError('CORRECTION_EDIT_INVALID');
+        }
+        const key = dictionaryKey(item.originalWord);
+        if (changes.has(key)) throw new AppError('CORRECTION_EDIT_INVALID');
+        changes.set(key, edit);
+    }
+
+    // Every selected occurrence of the same dictionary key shares its rule.
+    const corrections = original.aliases.map(item => {
+        const edit = changes.get(dictionaryKey(item.originalWord));
+        if (edit) return { ...edit, wordId: item.wordId };
+        if (item.contextual) {
+            const { waqf, wasl } = item.contextual;
+            return { wordId: item.wordId, waqf, wasl };
+        }
+        return { wordId: item.wordId, alias: item.alias };
+    });
+
+    try {
+        const aliases = validateCorrectionOutput(snapshot.selection.targets, { corrections });
+        return buildProposal(snapshot, aliases);
+    } catch (error) {
+        if (error instanceof AppError && [
+            'CORRECTION_INVALID_OUTPUT', 'CORRECTION_REPEATED_ALIAS', 'CORRECTION_CONFLICT',
+        ].includes(error.code)) {
+            throw new AppError('CORRECTION_EDIT_INVALID');
+        }
+        throw error;
+    }
+}
+
 function proposalResponse(
     session: Session,
 
@@ -610,76 +690,10 @@ export function confirmCorrection(
 
                     signal.throwIfAborted();
 
-                    // Recording overrides never create or modify an account dictionary.
-                    if (snapshot.dictionaryAction === 'session') {
-                        for (const item of aliases) {
-                            item.contextual ??= {word:item.originalWord,waqf:item.alias,wasl:item.alias};
-                        }
-                    }
-                    const corrections = aliases
-                        .filter(alias => !alias.contextual)
-                        .map(alias => ({
-                            text: alias.originalWord,
-
-                            alias: alias.alias,
-                        }));
-
-                    const contextualRules = [
-                        ...new Map(
-                            aliases.flatMap(alias =>
-                                alias.contextual
-                                    ? [[
-                                        dictionaryKey(
-                                            alias.originalWord,
-                                        ),
-
-                                        alias.contextual,
-                                    ] as const]
-                                    : [],
-                            ),
-                        ).values(),
-                    ];
-
-                    const plan = corrections.length
-                        ? planDictionaryMutations(
-                            [],
-
-                            corrections,
-                        )
-                        : {
-                            mutations: [],
-                        };
-
-                    return {
-                        aliases,
-
-                        contextualRules,
-
-                        dictionaryUpdate: {
-                            credentialVersion:
-                                snapshot.credentialVersion,
-
-                            dictionaryId:
-                                snapshot.dictionaryId,
-
-                            versionId:
-                                snapshot.dictionaryVersionId,
-
-                            allowCreation:
-                                input.allowDictionaryCreation,
-
-                            corrections:
-                                plan.mutations.map(
-                                    mutation => ({
-                                        text:
-                                            mutation.text,
-
-                                        alias:
-                                            mutation.alias,
-                                    }),
-                                ),
-                        },
-                    };
+                    const result = buildProposal(snapshot, aliases);
+                    // Keep the same previously tried pronunciations for manual review.
+                    snapshot.selection = selection;
+                    return result;
                 },
             );
 

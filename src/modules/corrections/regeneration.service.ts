@@ -51,10 +51,12 @@ import {
 
 import {
     recordAppliedCorrections,
+    reviewedCorrection,
 } from './correction.service.ts';
 
 import type {
     CorrectionSnapshot,
+    CorrectionProposal,
 } from './correction.types.ts';
 
 import {
@@ -70,11 +72,7 @@ import {
     withAccountLock,
 } from '../../shared/concurrency/account-lock.ts';
 
-interface ApplyCorrectionInput {
-    confirmationId: string;
-
-    audioRevision: number;
-}
+import type { ApplyCorrectionInput } from './correction.schema.ts';
 
 interface DictionaryResult {
     dictionaryId: string | null;
@@ -166,6 +164,7 @@ export function applyCorrection(
     // This state belongs to one confirmed operation.
     // The existing workflow keeps this closure alive
     // when a recoverable failure occurs.
+    let reviewed: CorrectionProposal | undefined;
     const staged = new Map<string, Buffer>();
 
     let stagedBytes = 0;
@@ -208,7 +207,9 @@ export function applyCorrection(
                 input,
             );
 
-            const proposal = snapshot.proposal!;
+            // Validate before provider calls and reuse the exact plan on workflow retries.
+            reviewed ??= reviewedCorrection(snapshot, input.edits);
+            const proposal = reviewed;
 
             if (
                 !hasFinalAudio(token) ||
