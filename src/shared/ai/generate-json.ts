@@ -17,6 +17,7 @@ type JsonRequest<T extends z.ZodObject> = {
     input: string;
 
     schema: T;
+    normalize?: (output: unknown) => unknown;
 
     signal: AbortSignal;
 };
@@ -322,9 +323,8 @@ export async function generateJson<
 
         signal.throwIfAborted();
 
-        return request.schema.parse(
-            JSON.parse(text),
-        );
+        const output: unknown = JSON.parse(text);
+        return request.schema.parse(request.normalize ? request.normalize(output) : output);
     } catch (error) {
         if (request.signal.aborted) {
             throw new AppError(

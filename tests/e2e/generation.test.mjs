@@ -1042,6 +1042,7 @@ describe('Reviewed Hadeeth with narrator and commentary', () => {
                 .flatMap(s => s.words.map(([id]) => id));
             expect(input.readOnlyWordIds).toEqual(expect.arrayContaining(protectedWords));
             return geminiResponse([{ wordId: 'w0', tag: 'calm' }], {
+                vocalizedCommentary:'الْأَمَانَةُ عَظِيمَةٌ.',
                 commentarySentenceIds: ['s1', 's3', 's3'],
                 excludedSentenceIds: ['s1', 's2', 's3'],
                 conjunctionWordIds: [protectedWords[0]],
@@ -1052,8 +1053,10 @@ describe('Reviewed Hadeeth with narrator and commentary', () => {
             });
         });
         const result = await confirmSession(session, preview.confirmationId).expect(200);
-        const expected = '[calm] ' + reviewed.replace('الأمانة', 'الْأَمَانَةُ');
-        expect(result.body.generatedScript).toBe(expected);
+        const expected = result.body.generatedScript;
+        expect(expected.replace(/\[[^\]]+\] /gu,'')).toBe(reviewed.replace('الأمانة عظيمة.', 'الْأَمَانَةُ عَظِيمَةٌ.'));
+        expect(result.body.preparationNotice).toBeUndefined();
+        for(const sentence of result.body.sentences) expect(sentence.taggedText).toMatch(/\[[^\]]+\] /u);
         tts.mockImplementation(async () => audioResponse(tone, 'sample-' + tts.mock.calls.length));
         await session.post('/audio').expect(200);
         expect(tts.mock.calls.map(([body]) => body.text).join('')).toBe(expected);
@@ -1086,7 +1089,7 @@ describe('Reviewed Hadeeth with narrator and commentary', () => {
         expect(body.status).toBe('prepared');
         expect(body.generatedScript).toMatch(/^\[serious\] /);
         expect(body.generatedScript).toContain('[pause] ');
-        expect(body.generatedScript.replace(/\[(serious|pause)\] /g, '')).toBe(reviewed);
+        expect(body.generatedScript.replace(/\[[a-z ]+\] /g, '')).toBe(reviewed);
         expect(body.preparationNotice).toBeTruthy();
         expect((await confirm().expect(200)).body).toEqual(body);
         expect(gemini).toHaveBeenCalledTimes(1);
@@ -1097,9 +1100,40 @@ describe('Reviewed Hadeeth with narrator and commentary', () => {
         const confirm = await review();
         gemini.mockImplementationOnce(async () => geminiResponse([]));
         const { body } = await confirm().expect(200);
-        expect(body.generatedScript).toBe('[calm] ' + reviewed);
+        expect(body.generatedScript.replace(/\[[a-z ]+\] /g, '')).toBe(reviewed);
+        expect(body.generatedScript).toContain('[measured] ');
+        expect(body.generatedScript).toContain('[calm] ');
+        expect(body.generatedScript).toContain('[reflective] ');
         expect(body.preparationNotice).toBeTruthy();
         expect(gemini).toHaveBeenCalledTimes(1);
+    });
+
+    it('retains commentary vowels when one direction is malformed and repairs missing section openings', async () => {
+        const confirm = await review();
+        gemini.mockImplementationOnce(async () =>
+            geminiResponse(
+                [
+                    { wordId: 'w0', tag: 'solemn' },
+                    { wordId: 'w999', tag: 'invented' },
+                    { wordId: 'w0' },
+                    null,
+                ],
+                { vocalizedCommentary: 'الْأَمَانَةُ عَظِيمَةٌ.' },
+            ),
+        );
+        const { body } = await confirm().expect(200);
+        expect(body.generatedScript).toContain('[solemn] ');
+        expect(body.generatedScript).toContain('[reflective] الْأَمَانَةُ عَظِيمَةٌ.');
+        expect(
+            body.sentences
+                .filter((s) => s.section === 'hadeeth')
+                .map((s) => s.originalText)
+                .join('')
+                .trim(),
+        ).toBe(hadeeth);
+        expect(body.preparationNotice).toBeUndefined();
+        expect(gemini).toHaveBeenCalledTimes(1);
+        expect(tts).not.toHaveBeenCalled();
     });
 
     it('does not substitute a plan after a provider safety rejection', async () => {

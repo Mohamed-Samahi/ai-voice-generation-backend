@@ -39,7 +39,7 @@ it('refines the latest human draft and keeps both AI and manual review free of s
         .expect(200);
     const sent = JSON.parse(gemini.mock.calls.at(-1)[0].contents[0].parts[0].text);
     expect(sent).toMatchObject({ sections, prompt });
-    expect(refined.body.generatedScript).toContain(proposal.hadeeth);
+    expect(refined.body.generatedScript.replace(/\[[a-z ]+\] /g, '')).toContain(proposal.hadeeth);
     expect(refined.body.scriptRevision).toBe(2);
     await session.post('/script/review').send({ scriptRevision: 1, sections }).expect(409);
     const edited = { ...proposal, text: '[short pause] الْأَمَانَةُ عَظِيمَةٌ.' };
@@ -78,5 +78,26 @@ it('does not advance the revision or charge speech for an invalid tag or failed 
         .send({ scriptRevision: 1, sections })
         .expect(200);
     expect(saved.body.generatedScript).toContain(sections.hadeeth);
+    expect(tts).not.toHaveBeenCalled();
+});
+
+it('only sends commentary for a dedicated vocalization request', async () => {
+    const { session, sections } = await prepared();
+    const text = 'الْأَمَانَةُ عَظِيمَةٌ.';
+    gemini.mockImplementationOnce(async () =>
+        Response.json({
+            candidates: [
+                { finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ text }) }] } },
+            ],
+        }),
+    );
+    const { body } = await session
+        .post('/script/refine')
+        .send({ scriptRevision: 1, sections, prompt: 'شكّل الشرح', commentaryOnly: true })
+        .expect(200);
+    expect(JSON.parse(gemini.mock.calls.at(-1)[0].contents[0].parts[0].text)).toEqual({
+        text: sections.text,
+    });
+    expect(body.generatedScript).toBe([sections.title, sections.hadeeth, text].join('\n'));
     expect(tts).not.toHaveBeenCalled();
 });

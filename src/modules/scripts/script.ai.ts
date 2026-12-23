@@ -1,3 +1,4 @@
+import { reviewedPlan } from './section-delivery.ts';
 import type { NarrationSections } from './narration-sections.ts';
 import { z } from 'zod';
 
@@ -86,6 +87,29 @@ function createTagPlanSchema(
     });
 }
 
+const placement = z.object({ wordId: z.string(), tag: z.string() });
+const reviewedOutput = z.object({
+    vocalizedCommentary: z.string(),
+    placements: z.array(placement),
+    conjunctionWordIds: z.array(z.string()),
+});
+
+// Keep usable narration when individual directions are malformed. The schema
+// sent to Gemini stays explicit, including the shape of each placement.
+function normalizeDirections(output: unknown) {
+    if (!output || typeof output !== 'object') return output;
+    const raw = output as Record<string, unknown>;
+    return {
+        vocalizedCommentary: raw.vocalizedCommentary,
+        placements: Array.isArray(raw.placements)
+            ? raw.placements.filter((value) => placement.safeParse(value).success)
+            : [],
+        conjunctionWordIds: Array.isArray(raw.conjunctionWordIds)
+            ? raw.conjunctionWordIds.filter((id) => typeof id === 'string')
+            : [],
+    };
+}
+
 export async function planTags(
     sentences: ScriptSentence[],
 
@@ -105,6 +129,7 @@ export async function planTags(
         getNarrationProtection(sentences, sections);
 
     const input = JSON.stringify({
+        ...(sections && { commentary: sections.text }),
         readOnlyWordIds: [
             ...protection.readOnlyWordIds,
         ],
@@ -137,25 +162,18 @@ export async function planTags(
         ),
     });
 
-    const schema = createTagPlanSchema(narration);
     if (sections) {
-        // Classification is already known. Do not ask the model to copy
-        // sentence IDs back, or trust exclusions from an older response.
-        const { placements, protectedWordIds, tashkeelAdjustments, conjunctionWordIds } = schema.shape;
-        const decisions = await generateJson({
+        // One compact response. Do not require Gemini to emit an identifier
+        // and an object for every vowelled word, or to copy the Hadeeth.
+        const suggestion = await generateJson({
             apiKey,
             signal,
             input,
-            schema: z.object({ placements, protectedWordIds, tashkeelAdjustments, conjunctionWordIds }),
+            schema: reviewedOutput,
+            normalize: normalizeDirections,
             instructions: [REVIEWED_NARRATION_PROMPT, style.instruction].join('\n'),
         });
-        return {
-            ...decisions,
-            excludedSentenceIds: [],
-            commentarySentenceIds: sentences
-                .filter(sentence => protection.roles.get(sentence.id) === 'commentary')
-                .map(sentence => sentence.id),
-        };
+        return reviewedPlan(sentences, sections, narration, suggestion);
     }
 
     return generateJson({
@@ -163,7 +181,7 @@ export async function planTags(
 
         signal,
 
-        schema,
+        schema: createTagPlanSchema(narration),
         input,
 
         instructions: [

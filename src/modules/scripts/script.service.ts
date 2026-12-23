@@ -1,3 +1,4 @@
+import { reviewedPlan } from './section-delivery.ts';
 import { AppError, InvalidOutputError, type InvalidOutputReason } from '../../shared/errors/app-error.ts';
 import { logger } from '../../shared/logger/logger.ts';
 import type { GenerationSnapshot } from './generation.types.ts';
@@ -13,7 +14,6 @@ import {
 
 import type {
     Session,
-    ScriptSentence,
 } from '../sessions/session.types.ts';
 
 import {
@@ -52,29 +52,6 @@ const recoverable = new Set<InvalidOutputReason | 'TAG_REQUIRED_MISSING'>([
     'INVALID_TAG_PLACEMENT', 'MISSING_OPENING_TAG', 'OPENING_PAUSE',
 ]);
 
-function localPlan(sentences: ScriptSentence[], { narration }: GenerationSnapshot): NarrationPlan {
-    const required = narration.requiredTagIds;
-    const styleTag = {
-        auto: 'calm', calm: 'calm', balanced: 'measured',
-        emotional: 'emotional', energetic: 'firm',
-    }[narration.deliveryStyle];
-    const opening = required.find(id => id !== 'pause' && id !== 'short pause') ?? styleTag;
-    const tags = [opening, ...required.filter(id => id !== opening)];
-    // Prefer sentence boundaries. Preview has already checked capacity.
-    const targets = [
-        ...sentences.map(sentence => sentence.words[0]),
-        ...sentences.flatMap(sentence => sentence.words.slice(1)),
-    ];
-    return {
-        placements: tags.map((tag, index) => ({ tag, wordId: targets[index].id })),
-        excludedSentenceIds: [],
-        commentarySentenceIds: [],
-        protectedWordIds: [],
-        tashkeelAdjustments: [],
-        conjunctionWordIds: [],
-    };
-}
-
 async function prepareReviewedScript(
     snapshot: GenerationSnapshot, apiKey: string, signal: AbortSignal,
 ) {
@@ -96,8 +73,10 @@ async function prepareReviewedScript(
         }
         logger.warn('Using reviewed narration with local delivery tags', { reason });
         return {
-            ...render(localPlan(indexed, snapshot)),
-            notice: 'تعذّر تطبيق اقتراحات Gemini. استُخدم النص الذي راجعته بتشكيله الأصلي مع توجيهات إلقاء أساسية.',
+            ...render(reviewedPlan(indexed, sections, narration, {})),
+            notice: sections.text
+                ? 'لم يكتمل ردّ Gemini. أضفنا توجيهًا لكل جملة واحتفظنا بالشرح الأصلي. راجع تشكيله قبل توليد الصوت.'
+                : 'لم يكتمل ردّ Gemini. أضفنا توجيهات أساسية لكل جملة لتراجعها قبل التوليد.',
         };
     }
 }

@@ -52,7 +52,8 @@ it('sends the reviewed sanad and matn to synthesis and edits only commentary', a
     expect(preview.counts.words).toBe(12);
     expect(generateJson).not.toHaveBeenCalled();
     generateJson.mockResolvedValueOnce({
-        placements: [{ wordId: 'w0', tag: 'calm' }],
+        placements: [{ wordId: 'w0', tag: 'calm' }, {wordId:'w999',tag:'unlisted'}],
+        vocalizedCommentary:'الْأَمَانَةُ عَظِيمَةٌ.',
         commentarySentenceIds: ['s0', 's1', 's2'],
         excludedSentenceIds: ['s1'],
         protectedWordIds: [],
@@ -65,7 +66,7 @@ it('sends the reviewed sanad and matn to synthesis and edits only commentary', a
     });
 
     const result = await prepareScript(token, preview.confirmationId);
-    expect(result.generatedScript).toBe('[calm] الْأَمَانَةُ\n' + hadeeth + '\nالْأَمَانَةُ عظيمة.');
+    expect(result.generatedScript).toBe('[calm] الْأَمَانَةُ\n[calm] ' + hadeeth + '\n[reflective] الْأَمَانَةُ عَظِيمَةٌ.');
     const payload = JSON.parse(generateJson.mock.calls[0][0].input);
     expect(payload.sentences.map(item => item.section)).toEqual(['title', 'hadeeth', 'commentary']);
     expect(payload.readOnlyWordIds).toEqual(Array.from({ length: 10 }, (_, i) => 'w' + i));
@@ -75,7 +76,7 @@ it('sends the reviewed sanad and matn to synthesis and edits only commentary', a
     await generateAudio(token);
     expect(synthesizeSpeech).toHaveBeenCalledTimes(3);
     const calls = synthesizeSpeech.mock.calls.map(([request]) => request);
-    expect(calls[1].text).toBe(hadeeth + '\n');
+    expect(calls[1].text).toBe('[calm] ' + hadeeth + '\n');
     expect(calls[1].config.dictionaryId).toBeNull();
     expect(calls[2].config.dictionaryId).toBe('dictionary');
 });
