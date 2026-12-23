@@ -45,6 +45,8 @@ import type {
     GenerationSnapshot,
 } from './generation.types.ts';
 
+import { LONG_SENTENCE_WORDS } from './section-delivery.ts';
+
 // Resolve overrides against this owner's provider, without updating saved settings.
 export async function recordingVoice(settings: Settings, input?: z.infer<typeof studioVoiceSchema>) {
     const id = input?.selectedVoiceId ?? settings.selectedVoiceId;
@@ -195,12 +197,19 @@ export function previewGeneration(
                 );
             }
 
+            const tagCapacity = sections
+                ? indexed.reduce(
+                    (total, sentence) =>
+                        total +
+                        (sentence.words.length >= LONG_SENTENCE_WORDS ? 2 : 1),
+                    0,
+                )
+                : wordCount;
+
             const narration = resolveNarration(
                 settings,
-
                 selection,
-
-                wordCount,
+                tagCapacity,
             );
 
             const snapshot: GenerationSnapshot = {

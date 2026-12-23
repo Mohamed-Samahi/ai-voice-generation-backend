@@ -5,6 +5,10 @@ import type { NarrationPlan, TagPlan } from './script.ai.ts';
 import { getNarrationProtection } from './script.preparation.ts';
 import { indexScript } from './script.text.ts';
 
+import { AppError } from '../../shared/errors/app-error.ts';
+
+export const LONG_SENTENCE_WORDS = 16;
+
 const isPause = (tag: string) => tag === 'pause' || tag === 'short pause';
 
 type Role = 'title' | 'hadeeth' | 'commentary';
@@ -27,14 +31,61 @@ export function completeDirections(
         ),
     );
     const firstWords = sentences.map((s) => s.words[0].id);
-    const targets = [...firstWords, ...sentences.flatMap((s) => s.words.slice(1).map((w) => w.id))];
-    const valid = new Set(targets);
-    const picked = new Map<string, string>();
+
+    const proposed = new Map<string, string>();
+
     for (const { wordId, tag } of suggestions) {
-        const id = labels.get(tag.trim().replace(/^\[|\]$/g, ''));
-        if (!id || !valid.has(wordId) || picked.has(wordId) || (wordId === 'w0' && isPause(id)))
-            continue;
-        picked.set(wordId, id);
+        const normalized = tag.trim().replace(/^\[|\]$/g, '').trim();
+        const id = labels.get(normalized);
+
+        if (!id || proposed.has(wordId)) continue;
+
+        proposed.set(wordId, id);
+    }
+
+    const picked = new Map<string, string>();
+    const internalTargets: string[] = [];
+
+    for (const sentence of sentences) {
+        const { words } = sentence;
+        const first = words[0].id;
+        const opening = proposed.get(first);
+
+        // A single direction governs the sentence.
+        if (opening && !isPause(opening)) {
+            picked.set(first, opening);
+        }
+
+        // Short and ordinary sentences receive no internal directions.
+        if (words.length < LONG_SENTENCE_WORDS) continue;
+
+        // Keep internal directions away from both sentence boundaries.
+        const candidates = words.slice(4, -3);
+
+        const transition = candidates.find((word) => {
+            const tag = proposed.get(word.id);
+
+            return Boolean(tag && tag !== opening);
+        });
+
+        // Reserve at most one internal position per long sentence.
+        const target =
+            transition ?? words[Math.floor(words.length / 2)];
+
+        internalTargets.push(target.id);
+
+        if (transition) {
+            picked.set(
+                transition.id,
+                proposed.get(transition.id)!,
+            );
+        }
+    }
+
+    const targets = [...firstWords, ...internalTargets];
+
+    if (narration.requiredTagIds.length > targets.length) {
+        throw new AppError('TAG_CAPACITY');
     }
 
     // Reserve one position for each required direction before filling uncovered
@@ -77,10 +128,23 @@ export function completeDirections(
         const label = role === 'hadeeth' ? 'calm' : role === 'title' ? 'measured' : style;
         picked.set(first, labels.get(label) ?? label);
     }
+
+    // Remove redundant internal directions after applying defaults
+    // and allocating required tags.
+    for (const sentence of sentences) {
+        const opening = picked.get(sentence.words[0].id);
+
+        for (const word of sentence.words.slice(1)) {
+            if (picked.get(word.id) === opening) {
+                picked.delete(word.id);
+            }
+        }
+    }
     return [...picked].map(([wordId, tag]) => ({ wordId, tag }));
 }
 
 interface Suggestion {
+    vocalizedTitle?: string;
     vocalizedCommentary?: string;
     placements?: TagPlan['placements'];
     conjunctionWordIds?: string[];
@@ -95,28 +159,64 @@ export function reviewedPlan(
     suggestion: Suggestion,
 ): NarrationPlan {
     const { roles, readOnlyWordIds } = getNarrationProtection(sentences, sections);
-    const commentary = sentences.filter((s) => roles.get(s.id) === 'commentary');
+    const title = sentences.filter(
+        (s) => roles.get(s.id) === 'title',
+    );
+
+    const commentary = sentences.filter(
+        (s) => roles.get(s.id) === 'commentary',
+    );
+
     const words = commentary.flatMap((s) => s.words);
+
     const adjustments: NarrationPlan['tashkeelAdjustments'] = [];
-    const text = suggestion.vocalizedCommentary?.trim();
-    const letters = (value: string) => value.match(/\p{L}/gu)?.join('');
-    if (words.length && text && /(?=\p{L})\p{Script=Arabic}/u.test(text) && !/[\[\]]/u.test(text)) {
-        const proposed = indexScript(text).flatMap((s) => s.words);
-        if (proposed.length === words.length) {
-            words.forEach((word, i) => {
-                const next = proposed[i].text;
-                if (
-                    !readOnlyWordIds.has(word.id) &&
-                    next !== word.text &&
-                    /^[\p{Script=Arabic}\p{M}]+$/u.test(next) &&
-                    letters(next) &&
-                    letters(next) === letters(word.text)
-                ) {
-                    adjustments.push({ wordId: word.id, text: next });
-                }
-            });
+
+    function applyVocalization(
+        source: ScriptSentence[],
+        vocalized?: string,
+    ) {
+        const text = vocalized?.trim();
+
+        if (
+            !text ||
+            !source.length ||
+            !/(?=\p{L})\p{Script=Arabic}/u.test(text) ||
+            /[\[\]]/u.test(text)
+        ) {
+            return;
         }
+
+        const original = source.flatMap((s) => s.words);
+        const proposed = indexScript(text).flatMap((s) => s.words);
+
+        if (original.length !== proposed.length) return;
+
+        const letters = (value: string) =>
+            value.match(/\p{L}/gu)?.join('');
+
+        original.forEach((word, index) => {
+            const next = proposed[index].text;
+
+            if (
+                readOnlyWordIds.has(word.id) ||
+                next === word.text ||
+                !/^[\p{Script=Arabic}\p{M}]+$/u.test(next) ||
+                !letters(next) ||
+                letters(next) !== letters(word.text)
+            ) {
+                return;
+            }
+
+            adjustments.push({
+                wordId: word.id,
+                text: next,
+            });
+        });
     }
+
+    applyVocalization(title, suggestion.vocalizedTitle);
+
+    applyVocalization(commentary, suggestion.vocalizedCommentary);
     const conjunctions = new Set(suggestion.conjunctionWordIds);
     const spoken = new Map(adjustments.map((item) => [item.wordId, item.text]));
     return {

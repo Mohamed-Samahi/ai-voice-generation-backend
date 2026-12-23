@@ -217,8 +217,10 @@ export function getNarrationProtection(
             roles.set(sentence.id, role);
             if (role === 'commentary') {
                 commentary.push(sentence);
-            } else {
-                for (const word of sentence.words) readOnlyWordIds.add(word.id);
+            } else if (role === 'hadeeth') {
+                for (const word of sentence.words) {
+                    readOnlyWordIds.add(word.id);
+                }
             }
             offset += sentence.originalText.length;
         }
@@ -226,7 +228,24 @@ export function getNarrationProtection(
         for (const id of findProtectedWords(explanation, commentary, false)) {
             readOnlyWordIds.add(id);
         }
-        return { readOnlyWordIds, roles, allowTashkeelEditing: commentary.length > 0 };
+        const titleSentences = sentences.filter(
+            (sentence) => roles.get(sentence.id) === 'title',
+        );
+
+        const titleText = titleSentences
+            .map((sentence) => sentence.originalText)
+            .join('');
+
+        for (const id of findProtectedWords(titleText, titleSentences, false)) {
+            readOnlyWordIds.add(id);
+        }
+
+        return {
+            readOnlyWordIds,
+            roles,
+            allowTashkeelEditing:
+                titleSentences.length > 0 || commentary.length > 0,
+        };
     }
 
     const readOnlyWordIds = findProtectedWords(

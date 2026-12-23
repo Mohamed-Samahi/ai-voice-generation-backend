@@ -89,6 +89,7 @@ function createTagPlanSchema(
 
 const placement = z.object({ wordId: z.string(), tag: z.string() });
 const reviewedOutput = z.object({
+    vocalizedTitle: z.string(),
     vocalizedCommentary: z.string(),
     placements: z.array(placement),
     conjunctionWordIds: z.array(z.string()),
@@ -100,6 +101,11 @@ function normalizeDirections(output: unknown) {
     if (!output || typeof output !== 'object') return output;
     const raw = output as Record<string, unknown>;
     return {
+        vocalizedTitle:
+            typeof raw.vocalizedTitle === 'string'
+                ? raw.vocalizedTitle
+                : '',
+
         vocalizedCommentary: raw.vocalizedCommentary,
         placements: Array.isArray(raw.placements)
             ? raw.placements.filter((value) => placement.safeParse(value).success)
@@ -129,7 +135,10 @@ export async function planTags(
         getNarrationProtection(sentences, sections);
 
     const input = JSON.stringify({
-        ...(sections && { commentary: sections.text }),
+        ...(sections && {
+            title: sections.title,
+            commentary: sections.text,
+        }),
         readOnlyWordIds: [
             ...protection.readOnlyWordIds,
         ],
